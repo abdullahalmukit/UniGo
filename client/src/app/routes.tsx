@@ -53,6 +53,7 @@ export const routes: RouteObject[] = [
           { path: "inbox/:chatId", element: <ChatPage /> },
           { path: "notifications", element: <NotificationsPage /> },
           { path: "account", element: <AccountPage /> },
+          { path: "wallet", lazy: page(() => import("../features/wallet/WalletPage"), (m) => m.WalletPage) },
           // Account & Settings sub-pages (A7)
           { path: "account/profile", element: <ProfilePage /> },
           { path: "account/addresses", element: <SavedAddressesPage /> },
@@ -164,6 +165,7 @@ export const routes: RouteObject[] = [
       { path: "spotlight", lazy: page(() => import("../features/admin/AdminSpotlightPage"), (m) => m.AdminSpotlightPage) },
       { path: "promos", lazy: page(() => import("../features/admin/AdminPromosPage"), (m) => m.AdminPromosPage) },
       { path: "banners", lazy: page(() => import("../features/admin/AdminBannersPage"), (m) => m.AdminBannersPage) },
+      { path: "wallet", lazy: page(() => import("../features/admin/AdminWalletPage"), (m) => m.AdminWalletPage) },
       {
         lazy: page(() => import("../features/admin/AdminLayout"), (m) => m.RequireSuperAdmin),
         children: [

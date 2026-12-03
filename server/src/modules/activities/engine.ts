@@ -12,6 +12,11 @@ import { blocksTimeFor, isLateCancellation } from "./time-rules.js";
 import { replaceActivityTimers } from "./timers.js";
 import { lockUsers, runActivityTransaction, type Tx } from "./transaction.js";
 import {
+  assertMinimumWalletBalance,
+  settleCompletedActivity,
+  settleLateCancellationPenalty,
+} from "../wallet/wallet.service.js";
+import {
   checkTransition,
   findRule,
   invalidTransition,
@@ -175,6 +180,13 @@ export async function applyTransition(
     ...(action === "DELETE" && { deletedAt: now }),
     ...(status === "COMPLETED" && { completedAt: now }),
   };
+
+  if (status === "COMPLETED") {
+    await settleCompletedActivity(tx, after);
+  } else if (status === "CANCELLED" && data.isLateCancellation === true && actor.type === "USER") {
+    await settleLateCancellationPenalty(tx, after, actor.id);
+  }
+
   return {
     before: activity,
     activity: after,
@@ -273,6 +285,7 @@ export async function acceptActivity(activityId: string, accepterId: string, opt
     if (activity.creatorId === accepterId) throw new AppError(403, "OWN_ITEM", "You cannot accept your own post");
 
     await lockUsers(tx, [activity.creatorId, accepterId]);
+    await assertMinimumWalletBalance(tx, [activity.creatorId, accepterId], accepterId);
 
     if (activity.status !== "OPEN") throw alreadyTaken();
     const rule = checkTransition(activity, "ACCEPT", actor);
@@ -386,6 +399,7 @@ export async function createAcceptedActivity(input: CreateAcceptedInput) {
 
   const outcome = await runActivityTransaction(async (tx) => {
     await lockUsers(tx, [input.creatorId, input.accepterId]);
+    await assertMinimumWalletBalance(tx, [input.creatorId, input.accepterId], input.accepterId);
     if (input.startTime <= now) throw new AppError(409, "START_TIME_PASSED", "This item's start time has passed");
     await assertCanAccept(tx, input.accepterId, now);
     await assertNotBlocked(tx, input.creatorId, input.accepterId);

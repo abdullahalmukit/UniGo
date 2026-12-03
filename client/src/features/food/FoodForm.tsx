@@ -12,6 +12,7 @@ import type { Place } from "../ride/ride-api";
 import styles from "../ride/ride.module.css";
 import { createFood, getFood, updateFood, type FoodRequest } from "./food-api";
 import { TextAreaField, useFoodConfig } from "./food-shared";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 
 const noErrors: FormErrors = { fields: {} };
 // An hour from now, rounded up to the picker's 5-minute steps
@@ -167,6 +168,12 @@ function FoodForm({ existing, template }: { existing: FoodRequest | null; templa
         onChange={setCharge}
         hint={config ? t("food.form.chargeHint", { min: config.deliveryCharge.min, max: config.deliveryCharge.max }) : undefined}
         error={errors.fields.deliveryCharge}
+      />
+      <WalletActionPreview
+        sector="FOOD"
+        role="TAKER"
+        amount={(Number(budget) || 0) + (Number(charge) || 0)}
+        deliveryCharge={Number(charge) || 0}
       />
       <div className={styles.sticky}>
         <SubmitButton busy={busy}>{existing ? t("food.form.save") : t("food.form.post")}</SubmitButton>

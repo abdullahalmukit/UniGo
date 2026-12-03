@@ -14,6 +14,7 @@ import { listFood, type FoodCardItem, type FoodFilters } from "./food-api";
 import { FoodCard } from "./FoodCard";
 import { useFoodConfig } from "./food-shared";
 import { BestMatches } from "../matching/BestMatches";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 type Tab = "available" | "mine" | "accepted";
 const TABS: Tab[] = ["available", "mine", "accepted"];
@@ -35,6 +36,7 @@ export function FoodPage() {
           </Link>
         </div>
       </div>
+      <WalletGateBanner />
       <div className={styles.tabs} role="tablist" aria-label={t("food.title")}>
         {TABS.map((key) => (
           <button

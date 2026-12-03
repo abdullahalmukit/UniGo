@@ -354,6 +354,22 @@ enum MediaType {
   VIDEO
 }
 
+enum WalletTxType {
+  TOPUP
+  DEMO_ADD
+  DEMO_SUBTRACT
+  PLATFORM_FEE
+  PENALTY
+  COMPENSATION
+  ADMIN_ADJUST
+}
+
+enum WalletTopupStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 // ============================================================================
 // People
 // ============================================================================
@@ -452,6 +468,11 @@ model User {
   paymentsReceived             PaymentRecord[]         @relation("PaymentPayee")
   auditLogs                    AuditLog[]              @relation("AuditAdmin")
   auditLogsAbout               AuditLog[]              @relation("AuditTargetUser")
+  wallet                       Wallet?
+  walletTransactions           WalletTransaction[]
+  walletTopupRequests          WalletTopupRequest[]    @relation("WalletTopupUser")
+  reviewedWalletTopups         WalletTopupRequest[]    @relation("WalletTopupReviewer")
+  walletSettingsUpdated        WalletSetting[]
 
   @@index([universityId])
   @@index([accountStatus])
@@ -804,6 +825,7 @@ model Activity {
   disputes              Dispute[]
   reports               Report[]
   notifications         Notification[]
+  walletTransactions    WalletTransaction[]
 
   // Expiry and NOT_MARKED jobs
   @@index([status, startTime])
@@ -1687,4 +1709,97 @@ model MatchSuggestion {
   @@index([viewerId, candidateId, shownAt])
   @@index([shownAt])
   @@map("match_suggestions")
+}
+
+// ============================================================================
+// Wallet & Platform Revenue
+// ============================================================================
+
+model Wallet {
+  id             String   @id @default(uuid(7)) @db.Char(36)
+  userId         String   @unique @map("user_id") @db.Char(36)
+  balance        Decimal  @default(0) @db.Decimal(10, 2)
+  totalRecharged Decimal  @default(0) @map("total_recharged") @db.Decimal(10, 2)
+  totalFeesPaid  Decimal  @default(0) @map("total_fees_paid") @db.Decimal(10, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id            String       @id @default(uuid(7)) @db.Char(36)
+  walletId      String       @map("wallet_id") @db.Char(36)
+  userId        String       @map("user_id") @db.Char(36)
+  type          WalletTxType
+  // Signed change: positive credits (+20), negative debits (-10).
+  amount        Decimal      @db.Decimal(10, 2)
+  balanceBefore Decimal      @map("balance_before") @db.Decimal(10, 2)
+  balanceAfter  Decimal      @map("balance_after") @db.Decimal(10, 2)
+  activityId    String?      @map("activity_id") @db.Char(36)
+  sector        String?      @db.VarChar(20)
+  note          String?      @db.VarChar(255)
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  wallet   Wallet    @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activity Activity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+
+  @@index([walletId, createdAt])
+  @@index([userId, createdAt])
+  @@index([activityId, type])
+  @@index([type, createdAt])
+  @@map("wallet_transactions")
+}
+
+model WalletTopupRequest {
+  id           String            @id @default(uuid(7)) @db.Char(36)
+  userId       String            @map("user_id") @db.Char(36)
+  method       PaymentMethod
+  amount       Decimal           @db.Decimal(10, 2)
+  senderPhone  String            @map("sender_phone") @db.VarChar(20)
+  trxId        String            @unique @map("trx_id") @db.VarChar(64)
+  status       WalletTopupStatus @default(PENDING)
+  reviewedById String?           @map("reviewed_by_id") @db.Char(36)
+  reviewedAt   DateTime?         @map("reviewed_at")
+  rejectReason String?           @map("reject_reason") @db.VarChar(300)
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  user       User  @relation("WalletTopupUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("WalletTopupReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("wallet_topup_requests")
+}
+
+// Admin-configurable wallet rules and sector fees (newest row is active).
+model WalletSetting {
+  id                    String   @id @default(uuid(7)) @db.Char(36)
+  minBalance            Decimal  @default(50) @map("min_balance") @db.Decimal(10, 2)
+  rideFeePercent        Decimal  @default(8) @map("ride_fee_percent") @db.Decimal(5, 2)
+  rideFeeMin            Decimal  @default(5) @map("ride_fee_min") @db.Decimal(8, 2)
+  rideFeeMax            Decimal  @default(15) @map("ride_fee_max") @db.Decimal(8, 2)
+  carpoolLockFee        Decimal  @default(30) @map("carpool_lock_fee") @db.Decimal(8, 2)
+  carpoolMonthlyPercent Decimal  @default(5) @map("carpool_monthly_percent") @db.Decimal(5, 2)
+  foodFeePercent        Decimal  @default(10) @map("food_fee_percent") @db.Decimal(5, 2)
+  foodFeeMin            Decimal  @default(5) @map("food_fee_min") @db.Decimal(8, 2)
+  serviceFeePercent     Decimal  @default(10) @map("service_fee_percent") @db.Decimal(5, 2)
+  serviceFeeMin         Decimal  @default(5) @map("service_fee_min") @db.Decimal(8, 2)
+  serviceFeeMax         Decimal  @default(20) @map("service_fee_max") @db.Decimal(8, 2)
+  lateCancelPenalty     Decimal  @default(20) @map("late_cancel_penalty") @db.Decimal(8, 2)
+  lateCancelUserShare   Decimal  @default(10) @map("late_cancel_user_share") @db.Decimal(8, 2)
+  demoEnabled           Boolean  @default(true) @map("demo_enabled")
+  updatedById           String?  @map("updated_by_id") @db.Char(36)
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@map("wallet_settings")
 }

@@ -19,6 +19,7 @@ import styles from "./AccountPage.module.css";
 
 // Every menu of proposal section 5. Items for later steps say "Coming soon".
 const menu: { key: string; to?: string }[] = [
+  { key: "wallet", to: "/wallet" },
   { key: "profile", to: "/account/profile" },
   { key: "verification", to: "/verify-student?next=%2Faccount" },
   { key: "drive", to: "/drive" },

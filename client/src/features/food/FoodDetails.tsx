@@ -36,6 +36,7 @@ import {
   type PaymentMethod,
 } from "./food-api";
 import { FoodActions, FoodAmount, TextAreaField, useFoodConfig } from "./food-shared";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 import foodStyles from "./food.module.css";
 
 const TERMINAL = ["COMPLETED", "CANCELLED", "EXPIRED", "NOT_MARKED"];
@@ -168,6 +169,12 @@ export function FoodDetailPage() {
         }}
       >
         <p className={styles.muted}>{t("food.actions.acceptHint")}</p>
+        <WalletActionPreview
+          sector="FOOD"
+          role="GIVER"
+          amount={request.estimatedBudget + request.deliveryCharge}
+          deliveryCharge={request.deliveryCharge}
+        />
       </ConfirmSheet>
       <ConfirmSheet
         title={t("food.actions.deleteTitle")}

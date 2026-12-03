@@ -37,6 +37,7 @@ import { ReasonField, RideActions } from "./RideActions";
 import { PersonRow, Route, taka, VehicleLine } from "./RideCard";
 import styles from "./ride.module.css";
 import { BestMatches } from "../matching/BestMatches";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 
 const TERMINAL = ["COMPLETED", "CANCELLED", "EXPIRED", "NOT_MARKED"];
 
@@ -221,6 +222,7 @@ function AcceptSheet({
           );
         })}
       </div>
+      <WalletActionPreview sector="RIDE" role="GIVER" amount={request.offeredAmount} />
       <div className={formStyles.sheetButtons}>
         <button type="button" className={buttonStyles.secondary} onClick={onClose}>
           {t("common.cancel")}
@@ -386,6 +388,7 @@ export function OfferDetailPage() {
               </button>
             </span>
           </div>
+          <WalletActionPreview sector="RIDE" role="TAKER" amount={offer.farePerSeat * seats} />
           <button type="button" className={buttonStyles.primary} disabled={busy || offer.seatsAvailable < 1} onClick={() => void book()}>
             {t("ride.actions.book", { amount: taka(offer.farePerSeat * seats, i18n.language) })}
           </button>

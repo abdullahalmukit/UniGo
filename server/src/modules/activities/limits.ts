@@ -1,6 +1,7 @@
 import { rules } from "../../config/rules.js";
 import { AppError } from "../../utils/app-error.js";
 import { startOfDhakaDay } from "../../utils/time.js";
+import { assertMinimumWalletBalance } from "../wallet/wallet.service.js";
 import { lockUsers, type Tx } from "./transaction.js";
 import { OPEN_REQUEST_TYPES } from "./transitions.js";
 
@@ -13,6 +14,7 @@ import { OPEN_REQUEST_TYPES } from "./transitions.js";
 // row is locked first, so two creations sent together cannot both pass.
 export async function assertCreationLimits(tx: Tx, userId: string, now = new Date()) {
   await lockUsers(tx, [userId]);
+  await assertMinimumWalletBalance(tx, [userId], userId);
 
   // OPEN only: a FULL ride offer does not count (B2a decision 8). Deleted
   // requests are CANCELLED, so they do not count either.

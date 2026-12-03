@@ -33,6 +33,7 @@ import {
   type ServiceRequest,
 } from "./service-api";
 import { categoryLabel, categorySafetyWarning, ServiceAmount } from "./ServiceCard";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 
 const TERMINAL = ["COMPLETED", "CANCELLED", "EXPIRED", "NOT_MARKED"];
 
@@ -424,6 +425,7 @@ export function ServiceDetailPage() {
         onConfirm={handleAccept}
       >
         <p className={styles.muted}>{t("service.actions.acceptHint")}</p>
+        <WalletActionPreview sector="SERVICE" role="GIVER" amount={request.offeredAmount} />
       </ConfirmSheet>
 
       {/* Delete Confirmation Sheet */}

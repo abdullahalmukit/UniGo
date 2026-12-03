@@ -13,6 +13,7 @@ import { RideCard } from "./RideCard";
 import { PlaceField, SubAreaField } from "./Pickers";
 import styles from "./ride.module.css";
 import { BestMatches } from "../matching/BestMatches";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 type Tab = "all" | "requests" | "offers";
 const TABS: Tab[] = ["all", "requests", "offers"];
@@ -70,6 +71,8 @@ export function RidePage() {
           )}
         </div>
       </div>
+
+      <WalletGateBanner />
 
       <div className={styles.controlsRow}>
         <div className={styles.tabs} role="tablist" aria-label={t("ride.title")}>

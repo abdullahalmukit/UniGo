@@ -38,6 +38,7 @@ import {
 } from "./carpool-api";
 import { DateRange, ScheduleLine, showDate } from "./carpool-shared";
 import { ContractPanel } from "./ContractPanel";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 import carpoolStyles from "./carpool.module.css";
 
 const HOLDING = ["ACCEPTED", "DISPUTED"];
@@ -366,6 +367,11 @@ function PassengerPanel({ post, onDone }: { post: CarpoolPostDetail; onDone: (ac
           })}
         </p>
       )}
+      <WalletActionPreview
+        sector="CARPOOL"
+        role="TAKER"
+        monthlyPrice={post.prices.find((p) => p.durationMonths === months)?.monthlyPrice ?? 0}
+      />
       <button type="button" className={buttonStyles.primary} disabled={busy || !summary} onClick={() => void send()}>
         {t("carpool.actions.request")}
       </button>

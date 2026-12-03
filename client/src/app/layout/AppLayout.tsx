@@ -4,6 +4,7 @@ import { Avatar } from "../../components/Avatar";
 import { fileUrl, useMe } from "../../features/account/account-api";
 import { useUnreadTotal } from "../../features/inbox/unread";
 import { useNotificationUnread } from "../../features/notifications/notifications-api";
+import { WalletBalancePill } from "../../features/wallet/WalletNotice";
 import { Footer } from "./Footer";
 import { IconLink } from "./IconLink";
 import { Logo } from "./Logo";
@@ -26,6 +27,7 @@ export function AppLayout() {
       <header className={styles.topBar}>
         <Logo />
         <div className={styles.iconLinks}>
+          <WalletBalancePill />
           <IconLink item={notificationsLink} unread={unread.notifications} />
           <IconLink item={accountLink} />
         </div>
@@ -50,6 +52,7 @@ export function AppLayout() {
             ))}
           </nav>
           <div className={styles.desktopActions}>
+            <WalletBalancePill />
             <IconLink item={notificationsLink} unread={unread.notifications} />
             <NavLink to="/account" aria-label={t("nav.account")} className={({ isActive }) => linkClass(styles.avatarLink, isActive)}>
               <Avatar

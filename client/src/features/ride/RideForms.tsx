@@ -24,6 +24,7 @@ import {
 } from "./ride-api";
 import { useRideConfig, useRiderStatus } from "./ride-hooks";
 import { PlaceField, SubAreaField } from "./Pickers";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 import { taka } from "./RideCard";
 import styles from "./ride.module.css";
 
@@ -191,6 +192,7 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
       <SuggestedFare estimate={estimate} perSeat={false} onUse={(value) => setAmount(String(value))} />
       <SubAreaField label={t("ride.subArea.label")} value={subArea} onChange={setSubArea} error={errors.fields.subAreaId} />
       <NotesField value={notes} onChange={setNotes} max={config?.notesMaxLength ?? 500} />
+      <WalletActionPreview sector="RIDE" role="TAKER" amount={Number(amount) || 0} />
       <div className={styles.sticky}>
         <SubmitButton busy={busy}>{existing ? t("ride.form.save") : t("ride.form.postRequest")}</SubmitButton>
       </div>
@@ -337,6 +339,7 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
         </>
       )}
       <div className={styles.sticky}>
+        <WalletActionPreview sector="RIDE" role="GIVER" amount={(Number(fare) || 0) * (Number(seats) || 1)} />
         <SubmitButton busy={busy}>{existing ? t("ride.form.save") : t("ride.form.postOffer")}</SubmitButton>
       </div>
     </form>

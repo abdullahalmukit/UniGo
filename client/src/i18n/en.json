@@ -161,6 +161,7 @@
     "logout": "Log out",
     "comingSoon": "Coming soon",
     "menu": {
+      "wallet": "UniGo Wallet",
       "profile": "Profile",
       "verification": "Verification",
       "drive": "Drive with UniGo",
@@ -268,6 +269,10 @@
     "GOOGLE_EMAIL_NOT_VERIFIED": "Your Google email address is not verified.",
     "GOOGLE_ACCOUNT_CONFLICT": "This UniGo account is already linked to a different Google account.",
     "INVALID_GOOGLE_STEP_TOKEN": "Google sign-in took too long. Start again.",
+    "INSUFFICIENT_WALLET_BALANCE": "Minimum {{minRequired}} BDT wallet balance is required (current: {{currentBalance}} BDT).",
+    "DUPLICATE_TRX_ID": "This transaction ID was already submitted.",
+    "WALLET_EMPTY": "Your wallet balance is already ৳0.",
+    "DEMO_DISABLED": "Demo wallet adjustment is disabled by admin.",
     "passwordMismatch": "The passwords do not match.",
     "fields": {
       "name": "Enter your full name.",
@@ -532,6 +537,7 @@
       "disputes": "Disputes",
       "noShows": "No-Show Reports",
       "support": "Support",
+      "wallet": "Wallet & Revenue",
       "spotlight": "Spotlight",
       "promos": "Promos",
       "banners": "Banners",
@@ -585,6 +591,25 @@
       "reasonHint": "The student sees this reason and can upload a new card.",
       "approved": "The ID card was approved.",
       "rejected": "The ID card was rejected."
+    },
+    "wallet": {
+      "revenueTitle": "UniGo Wallet Revenue",
+      "totalUniGoIncome": "Total UniGo Income",
+      "totalFeeRevenue": "Platform Fees Collected",
+      "netPenaltyRevenue": "Net Penalty Income",
+      "totalUserBalances": "Total User Wallet Balances",
+      "topupsTitle": "Top-Up Requests",
+      "noTopups": "No top-up requests found.",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Top-up approved and credited to user wallet.",
+      "rejected": "Top-up rejected.",
+      "rejectPrompt": "Reason for rejecting this top-up request:",
+      "settingsTitle": "Wallet & Fee Settings",
+      "demoToggle": "Enable Demo +৳20 / -৳20 wallet buttons",
+      "saveSettings": "Save Wallet Settings",
+      "settingsSaved": "Wallet settings updated.",
+      "recentTitle": "Recent Wallet Transactions"
     },
     "users": {
       "search": "Search",
@@ -2456,5 +2481,107 @@
     "portfolio": "Portfolio",
     "photoOf": "Photo of {{name}}",
     "githubOf": "{{name}} on GitHub"
+  },
+  "wallet": {
+    "title": "UniGo Wallet",
+    "open": "Open Wallet",
+    "rechargeNow": "Recharge Wallet",
+    "availableBalance": "Available Balance",
+    "statusReady": "Active (Min {{min}} OK)",
+    "statusLow": "Low Balance (Need {{min}})",
+    "totalRecharged": "Total Recharged",
+    "totalFeesPaid": "Total Fees Paid",
+    "minRequiredLabel": "Minimum Required",
+    "demo": {
+      "title": "Demo Wallet Controls",
+      "subtitle": "Quickly test +৳20 or -৳20 balance updates across all 4 services.",
+      "added": "+{{amount}} added to wallet (demo)",
+      "subtracted": "-{{amount}} deducted from wallet (demo)",
+      "quickAdd": "Demo +৳20"
+    },
+    "banner": {
+      "readyTitle": "Wallet ready: {{balance}}",
+      "readyHint": "You meet the {{min}} minimum wallet balance for Ride, Carpool, Food & Uni Service.",
+      "lowTitle": "Low Wallet Balance ({{balance}}) — Minimum {{min}} required",
+      "lowHint": "Keep at least {{min}} in your wallet to create, book, or accept in Ride, Carpool, Food & Uni Service. Add {{shortfall}}+ to continue."
+    },
+    "preview": {
+      "title": "Wallet & Fee Summary",
+      "eligible": "Min {{min}} OK",
+      "lowShort": "Below {{min}} min",
+      "currentBalance": "Your Wallet Balance",
+      "fromYourWallet": "from your wallet",
+      "fromGiverWallet": "from giver's wallet",
+      "balanceAfter": "Balance After Completion",
+      "p2p": {
+        "RIDE": {
+          "TAKER": "Fare you pay Rider (Cash / bKash / Nagad)",
+          "GIVER": "Fare you receive from Passenger"
+        },
+        "CARPOOL": {
+          "TAKER": "Monthly fare to Rider (Cash / bKash / Nagad)",
+          "GIVER": "Monthly fare from Passenger"
+        },
+        "FOOD": {
+          "TAKER": "Food + Delivery you pay Helper",
+          "GIVER": "Food + Delivery you receive"
+        },
+        "SERVICE": {
+          "TAKER": "Service fee you pay Helper",
+          "GIVER": "Service fee you receive"
+        }
+      },
+      "feeLine": {
+        "RIDE": {
+          "TAKER": "UniGo Platform Fee (Rider pays)",
+          "GIVER": "UniGo Platform Fee"
+        },
+        "CARPOOL": {
+          "TAKER": "UniGo Seat Lock Fee (on contract start)",
+          "GIVER": "UniGo Monthly Platform Fee"
+        },
+        "FOOD": {
+          "TAKER": "UniGo Fee (10% of delivery charge, Helper pays)",
+          "GIVER": "UniGo Fee (on delivery charge)"
+        },
+        "SERVICE": {
+          "TAKER": "UniGo Platform Fee (Helper pays)",
+          "GIVER": "UniGo Platform Fee"
+        }
+      }
+    },
+    "rules": {
+      "title": "Simple Fee Rules (All 4 Sectors)",
+      "rideNote": "Deducted from Rider wallet on completion",
+      "carpoolNote": "Seat lock fee from Passenger + monthly % from Rider",
+      "foodNote": "Only on delivery charge (never food price)",
+      "serviceNote": "Deducted from Helper wallet on completion",
+      "penaltyNote": "Late cancel (<60m) or No-Show penalty: {{penalty}} ({{share}} goes to the other student)."
+    },
+    "topup": {
+      "title": "Recharge via bKash / Nagad",
+      "hint": "Send Money to UniGo bKash/Nagad and submit your TrxID. Admin will approve it.",
+      "method": "Payment Method",
+      "amount": "Amount (BDT)",
+      "senderPhone": "Sender Phone",
+      "trxId": "Transaction ID (TrxID)",
+      "submit": "Submit Top-Up Request",
+      "submitted": "Top-up request submitted for admin approval.",
+      "minError": "Minimum top-up amount is {{min}}."
+    },
+    "history": {
+      "title": "Wallet Transactions",
+      "empty": "No wallet transactions yet.",
+      "after": "Balance: {{balance}}"
+    },
+    "txType": {
+      "TOPUP": "Wallet Top-Up",
+      "DEMO_ADD": "Demo +৳20",
+      "DEMO_SUBTRACT": "Demo -৳20",
+      "PLATFORM_FEE": "UniGo Platform Fee",
+      "PENALTY": "Late Cancel Penalty",
+      "COMPENSATION": "Compensation Credit",
+      "ADMIN_ADJUST": "Admin Adjustment"
+    }
   }
 }

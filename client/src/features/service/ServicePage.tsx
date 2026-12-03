@@ -16,6 +16,7 @@ import {
   type ServiceFilters,
 } from "./service-api";
 import { categoryLabel, ServiceCard } from "./ServiceCard";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 type Tab = "available" | "mine" | "accepted";
 const TABS: Tab[] = ["available", "mine", "accepted"];
@@ -35,6 +36,8 @@ export function ServicePage() {
           </Link>
         </div>
       </div>
+
+      <WalletGateBanner />
 
       <div className={styles.controlsRow}>
         <div className={styles.tabs} role="tablist" aria-label={t("service.title")}>
