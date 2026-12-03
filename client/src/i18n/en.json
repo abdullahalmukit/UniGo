@@ -839,14 +839,22 @@
       "vehiclePhoto": "Vehicle photo"
     },
     "fares": {
-      "current": "Rate per km",
-      "none": "No rate set yet: no suggested fare is shown.",
-      "defaultRate": "Using default rate: ৳{{rate}} per km (set a custom rate below).",
+      "current": "Two-tier distance fare",
+      "none": "No fare settings set yet.",
+      "defaultRate": "Using default rates: ≤ {{threshold}} km at ৳{{rateBelow}}/km, > {{threshold}} km at ৳{{rateAbove}}/km (configure custom settings below).",
       "rate": "৳{{rate}} per km",
+      "summary": "Threshold: {{threshold}} km · ≤ {{threshold}} km: ৳{{rateBelow}}/km · > {{threshold}} km: ৳{{rateAbove}}/km",
+      "threshold": "Distance threshold (km)",
+      "thresholdHint": "From {{min}} km to {{max}} km.",
+      "rateBelow": "Rate per km (≤ threshold, ৳)",
+      "rateAbove": "Rate per km (> threshold, ৳)",
       "newRate": "New rate per km (৳)",
       "hint": "From ৳{{min}} to ৳{{max}}. Applies from now.",
-      "save": "Save rate",
-      "saved": "The new rate applies from now.",
+      "previewRuleBelow": "If distance ≤ {{threshold}} km: Distance × ৳{{rate}}/km",
+      "previewRuleAbove": "If distance > {{threshold}} km: Distance × ৳{{rate}}/km",
+      "previewExample": "Example: {{d1}} km = ৳{{f1}}, {{d2}} km = ৳{{f2}}",
+      "save": "Save settings",
+      "saved": "The new fare settings apply from now.",
       "history": "History"
     },
     "rides": {
@@ -1789,6 +1797,9 @@
       "autoFarePerSeatLabel": "Calculated fare per seat",
       "seatUnit": "seat",
       "ratePerKmNote": "৳{{rate}}/km",
+      "ratePerKmTierNote": "৳{{rate}}/km ({{tier}})",
+      "rateTierBelow": "≤ {{threshold}} km",
+      "rateTierAbove": "> {{threshold}} km",
       "autoFareNote": "Auto-calculated from route distance",
       "riderModeOnForRequest": "You are currently in Rider Mode ON. Switch off Rider Mode to create a passenger ride request."
     },

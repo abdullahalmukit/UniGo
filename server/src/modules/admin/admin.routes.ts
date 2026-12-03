@@ -26,7 +26,7 @@ import {
   type UpdateSubAreaInput,
 } from "../subareas/subareas.admin.service.js";
 import { rules } from "../../config/rules.js";
-import { listFareSettings, setRatePerKm } from "../ride/fare.service.js";
+import { listFareSettings, setFareSettings } from "../ride/fare.service.js";
 import { adminCancelActivity, adminCancelOffer, getAdminRideActivity, getAdminRideOffer, listAdminRides } from "../ride/ride.admin.service.js";
 import { hideReview } from "../reviews/reviews.service.js";
 import { matchingMetrics } from "../matching/matching.service.js";
@@ -106,16 +106,32 @@ adminRouter.delete("/sub-areas/:id", superAdminOnly, async (req, res) => {
 
 // ---- Fare Settings (Super Admin, B3a) -----------------------------------------
 
-const fareSchema = z.object({
-  ratePerKm: z.coerce.number().min(rules.ride.ratePerKm.min).max(rules.ride.ratePerKm.max).transform((v) => Math.round(v * 100) / 100),
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const rateNumber = z.coerce.number().min(rules.ride.ratePerKm.min).max(rules.ride.ratePerKm.max).transform(round2);
+const thresholdNumber = z.coerce
+  .number()
+  .min(rules.ride.distanceThresholdKm.min)
+  .max(rules.ride.distanceThresholdKm.max)
+  .transform(round2);
+
+const twoTierFareSchema = z.object({
+  distanceThresholdKm: thresholdNumber,
+  rateBelowOrEqual: rateNumber,
+  rateAbove: rateNumber,
 });
+
+const legacyFareSchema = z.object({
+  ratePerKm: rateNumber,
+});
+
+const fareSchema = z.union([twoTierFareSchema, legacyFareSchema]);
 
 adminRouter.get("/fare-settings", superAdminOnly, async (_req, res) => {
   res.json(await listFareSettings());
 });
 
 adminRouter.post("/fare-settings", superAdminOnly, validateBody(fareSchema), async (req, res) => {
-  res.status(201).json(await setRatePerKm(authUser(req).id, (req.body as z.infer<typeof fareSchema>).ratePerKm, req.ip));
+  res.status(201).json(await setFareSettings(authUser(req).id, req.body as z.infer<typeof fareSchema>, req.ip));
 });
 
 // ---- Audit Log (Super Admin) --------------------------------------------------

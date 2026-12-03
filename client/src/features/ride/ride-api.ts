@@ -181,7 +181,14 @@ export function listRides(filters: RideFilters = {}) {
   return api<{ items: RideItem[]; page: number; hasMore: boolean; mode?: "RIDER" | "PASSENGER" }>(`/rides${query ? `?${query}` : ""}`);
 }
 
-export type FareEstimate = { distanceKm: number | null; ratePerKm: number | null; suggested: number | null };
+export type FareEstimate = {
+  distanceKm: number | null;
+  ratePerKm: number | null;
+  distanceThresholdKm?: number;
+  rateBelowOrEqual?: number;
+  rateAbove?: number;
+  suggested: number | null;
+};
 export const estimateFare = (from: Place, to: Place) =>
   api<FareEstimate>(`/rides/fare-estimate?fromLat=${from.lat}&fromLng=${from.lng}&toLat=${to.lat}&toLng=${to.lng}`);
 

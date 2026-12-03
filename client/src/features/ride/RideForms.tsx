@@ -136,7 +136,21 @@ function CalculatedFareBox({ fare, perSeat }: { fare: FareState; perSeat: boolea
           <RouteIcon aria-hidden size={14} /> {t("ride.distance", { km: taka(fare.estimate.distanceKm ?? 0, i18n.language) })}
         </span>
         {fare.estimate.ratePerKm !== null && (
-          <span>{t("ride.form.ratePerKmNote", { rate: taka(fare.estimate.ratePerKm, i18n.language) })}</span>
+          <span>
+            {fare.estimate.distanceKm !== null &&
+            fare.estimate.distanceThresholdKm !== undefined &&
+            fare.estimate.rateBelowOrEqual !== undefined &&
+            fare.estimate.rateAbove !== undefined &&
+            fare.estimate.rateBelowOrEqual !== fare.estimate.rateAbove
+              ? t("ride.form.ratePerKmTierNote", {
+                  rate: taka(fare.estimate.ratePerKm, i18n.language),
+                  tier:
+                    fare.estimate.distanceKm <= fare.estimate.distanceThresholdKm
+                      ? t("ride.form.rateTierBelow", { threshold: taka(fare.estimate.distanceThresholdKm, i18n.language) })
+                      : t("ride.form.rateTierAbove", { threshold: taka(fare.estimate.distanceThresholdKm, i18n.language) }),
+                })
+              : t("ride.form.ratePerKmNote", { rate: taka(fare.estimate.ratePerKm, i18n.language) })}
+          </span>
         )}
         <span>{t("ride.form.autoFareNote")}</span>
       </div>
