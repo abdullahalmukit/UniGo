@@ -24,6 +24,7 @@ import {
 } from "./service-api";
 import { categoryLabel, categorySafetyWarning } from "./ServiceCard";
 import { getCategoryHint } from "../matching/matching-api";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 
 const noErrors: FormErrors = { fields: {} };
 
@@ -331,6 +332,8 @@ function ServiceForm({ existing, template }: { existing: ServiceRequest | null; 
           error={errors.fields.instructions}
         />
       </section>
+
+      <WalletActionPreview sector="SERVICE" role="TAKER" amount={Number(offeredAmount) || 0} />
 
       <div className={styles.actions}>
         <SubmitButton busy={busy}>{existing ? t("service.form.save") : t("service.form.post")}</SubmitButton>

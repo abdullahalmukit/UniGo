@@ -23,6 +23,7 @@ import {
   type PostInput,
 } from "./carpool-api";
 import { DaysPicker, useCarpoolConfig } from "./carpool-shared";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 import carpoolStyles from "./carpool.module.css";
 
 const noErrors: FormErrors = { fields: {} };
@@ -216,6 +217,11 @@ function CarpoolForm({ existing }: { existing: CarpoolPostDetail | null }) {
         </>
       )}
       <div className={styles.sticky}>
+        <WalletActionPreview
+          sector="CARPOOL"
+          role="GIVER"
+          monthlyPrice={Object.values(prices).map(Number).find((n) => n > 0) ?? 0}
+        />
         <SubmitButton busy={busy}>{existing ? t("ride.form.save") : t("carpool.form.post")}</SubmitButton>
       </div>
     </form>

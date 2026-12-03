@@ -16,6 +16,7 @@ import styles from "../ride/ride.module.css";
 import { dhakaDate, searchCarpools, weekdayOf, WEEKDAYS, type CarpoolFilters, type CarpoolPost } from "./carpool-api";
 import { CarpoolCard, useCarpoolConfig } from "./carpool-shared";
 import { BestMatches } from "../matching/BestMatches";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 type Tab = "search" | "posts" | "bookings";
 
@@ -41,6 +42,7 @@ export function CarpoolPage() {
           </div>
         )}
       </div>
+      <WalletGateBanner />
       <div className={styles.tabs} role="tablist" aria-label={t("carpool.title")}>
         {tabs.map((key) => (
           <button

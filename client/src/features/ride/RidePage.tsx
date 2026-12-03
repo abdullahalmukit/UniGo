@@ -16,6 +16,7 @@ import { RideCard } from "./RideCard";
 import { PlaceField, SubAreaField } from "./Pickers";
 import styles from "./ride.module.css";
 import { BestMatches } from "../matching/BestMatches";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 const RADII = [1, 2, 5];
 
@@ -91,6 +92,8 @@ export function RidePage() {
           )}
         </div>
       </div>
+
+      <WalletGateBanner />
 
       {rider?.isVerifiedRider && (
         <section className={styles.modeCard} aria-label={t("ride.mode.title")}>

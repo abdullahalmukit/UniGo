@@ -10,6 +10,7 @@ import { SkeletonList } from "../account/SubPage";
 import { listAllRequests, type ServiceFeature, type ServiceRequestCardItem } from "./all-services-api";
 import { ServiceRequestCard } from "./ServiceRequestCard";
 import styles from "./AllServicesPage.module.css";
+import { WalletGateBanner } from "../wallet/WalletNotice";
 
 const FEATURES: { key: ServiceFeature; labelKey: string }[] = [
   { key: "all", labelKey: "activity.filters.all" },
@@ -72,6 +73,7 @@ export function AllServicesPage() {
   return (
     <>
       <PageHeader title={t("services.title")} />
+      <WalletGateBanner />
 
       {/* Top 4 Service Categories */}
       <div className={styles.grid}>

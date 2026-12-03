@@ -26,6 +26,7 @@ import { checkTransition } from "../activities/transitions.js";
 import { boundingBox, distanceKm, type LatLng } from "../geo/distance.js";
 import { notify } from "../notifications/notify.service.js";
 import { assertActiveRider, usableVehicle } from "../ride/ride.service.js";
+import { assertMinimumWalletBalance, settleCarpoolContractLock } from "../wallet/wallet.service.js";
 import { blockedUserIds, isBlockedBetween } from "../users/blocks.service.js";
 import { participantPhone, participantPhones } from "../users/contact.js";
 import {
@@ -240,6 +241,7 @@ export async function createCarpoolPost(riderId: string, input: PostInput, now =
     // The rider's row is locked, so two posts sent together cannot both pass
     // the limit or the overlap check.
     await lockUsers(tx, [riderId]);
+    await assertMinimumWalletBalance(tx, [riderId], riderId);
     await assertActiveRider(tx, riderId, now);
     await assertCarpoolAccess(tx, riderId, now);
     await usableVehicle(tx, riderId, input.vehicleId, input.seats);
@@ -462,6 +464,7 @@ export async function requestCarpoolBooking(
 
   const activity = await runActivityTransaction(async (tx) => {
     await lockUsers(tx, [known.riderId, passengerId]);
+    await assertMinimumWalletBalance(tx, [passengerId], passengerId);
     const post = await lockPost(tx, postId);
     assertBookable(post);
     if (post.status === "FULL") throw new AppError(409, "POST_FULL", "Every seat on this carpool is taken");
@@ -556,6 +559,7 @@ export async function acceptCarpoolBooking(riderId: string, activityId: string, 
     await usableVehicle(tx, riderId, post.vehicleId, post.totalSeats);
     await assertCanAccept(tx, riderId, now);
     await assertCanAccept(tx, activity.accepterId!, now);
+    await assertMinimumWalletBalance(tx, [riderId, activity.accepterId!], riderId);
     await assertNotBlocked(tx, riderId, activity.accepterId!);
     // One seat, by conditional update (ALREADY_TAKEN when none is left)
     await reserveCarpoolSeat(tx, booking.postId, now);
@@ -639,12 +643,14 @@ export async function agreeCarpoolBooking(userId: string, activityId: string, no
     await usableVehicle(tx, riderId, post.vehicleId, post.totalSeats);
     await assertCanAccept(tx, riderId, now);
     await assertCanAccept(tx, passengerId, now);
+    await assertMinimumWalletBalance(tx, [riderId, passengerId], userId);
     await assertNotBlocked(tx, riderId, passengerId);
     const startDate = dateOnlyString(booking.startDate);
     const plan = planContractDays(post, startDate, booking.durationMonths);
     await assertNoTimeConflict(tx, { userIds: [riderId, passengerId], slots: plan.starts, conflictGroupId: booking.postId, listDates: true });
 
     const outcome = await applyTransition(tx, activity, "AGREE_CONTRACT", actor, { now });
+    await settleCarpoolContractLock(tx, activityId, passengerId);
     const contract = await tx.carpoolContract.create({
       data: {
         bookingId: booking.id,

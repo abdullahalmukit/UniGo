@@ -8,6 +8,7 @@ import { postFoodMessage } from "../chat/chat-system.js";
 import { activityNotFound, afterActivityCommit, applyTransition, engineActivitySelect, transitionActivity, type TransitionOutcome } from "../activities/engine.js";
 import { lockUsers, runActivityTransaction } from "../activities/transaction.js";
 import { notify } from "../notifications/notify.service.js";
+import { settleCarpoolMonthlyFee } from "../wallet/wallet.service.js";
 import { addDays, contractMonths, runsOn, tomorrow } from "./carpool-dates.js";
 
 // Carpool contracts after they start (proposal 9.3 steps 6-8, 9.5, 9.6; B6b):
@@ -82,15 +83,26 @@ export async function ensureMonthlyPayments(contractId: string, now = new Date()
     (month) => month.periodStart <= today && !have.has(month.monthNumber),
   );
   if (due.length === 0) return 0;
-  await prisma.carpoolMonthlyPayment.createMany({
-    data: due.map((month) => ({
-      contractId,
-      monthNumber: month.monthNumber,
-      periodStart: dateOnly(month.periodStart),
-      periodEnd: dateOnly(month.periodEnd),
-      amount: contract.monthlyPrice,
-    })),
-    skipDuplicates: true,
+  await prisma.$transaction(async (tx) => {
+    await tx.carpoolMonthlyPayment.createMany({
+      data: due.map((month) => ({
+        contractId,
+        monthNumber: month.monthNumber,
+        periodStart: dateOnly(month.periodStart),
+        periodEnd: dateOnly(month.periodEnd),
+        amount: contract.monthlyPrice,
+      })),
+      skipDuplicates: true,
+    });
+    for (const month of due) {
+      await settleCarpoolMonthlyFee(tx, {
+        contractId,
+        bookingActivityId: contract.booking.activityId,
+        riderId: contract.booking.activity.creatorId,
+        monthlyPrice: Number(contract.monthlyPrice),
+        monthNumber: month.monthNumber,
+      });
+    }
   });
   const rider = await prisma.profile.findUnique({ where: { userId: contract.booking.activity.creatorId }, select: { fullName: true } });
   for (const month of due) {

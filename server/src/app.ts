@@ -34,6 +34,8 @@ import { meRouter } from "./modules/users/me.routes.js";
 import { verificationRouter } from "./modules/verification/verification.routes.js";
 import { allRequestsRouter } from "./modules/all-requests/all-requests.routes.js";
 import { adminContentRouter, contentRouter } from "./modules/content/content.routes.js";
+import { adminWalletRouter } from "./modules/wallet/wallet.admin.routes.js";
+import { walletRouter } from "./modules/wallet/wallet.routes.js";
 
 export const app = express();
 
@@ -88,6 +90,8 @@ app.use("/api/admin/rider-applications", adminRiderApplicationsRouter);
 app.use("/api/admin/riders", adminRidersRouter);
 app.use("/api/content", contentRouter);
 app.use("/api/admin/content", adminContentRouter);
+app.use("/api/wallet", walletRouter);
+app.use("/api/admin/wallet", adminWalletRouter);
 app.use("/api/admin", adminRouter);
 
 app.use(notFound);

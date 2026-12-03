@@ -29,6 +29,8 @@ const FIELD_CODES: Record<string, string> = {
   VEHICLE_NOT_USABLE: "vehicleId",
   SUB_AREA_NOT_FOUND: "subAreaId",
   AMOUNT_NOT_HIGHER: "offeredAmount",
+  // Wallet
+  DUPLICATE_TRX_ID: "trxId",
 };
 
 // Turns any error from an API call into translated messages: one per field
@@ -47,7 +49,7 @@ export function formErrors(error: unknown, t: TFunction): FormErrors {
   }
 
   const field = FIELD_CODES[error.code];
-  const message = t(`errors.${error.code}`, { defaultValue: t("errors.generic") });
+  const message = t(`errors.${error.code}`, { ...error.data, defaultValue: t("errors.generic") });
   return field ? { fields: { [field]: message } } : { fields: {}, form: message };
 }
 

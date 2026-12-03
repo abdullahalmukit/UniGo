@@ -27,6 +27,7 @@ import {
 } from "./ride-api";
 import { useRideConfig, useRiderStatus } from "./ride-hooks";
 import { SubAreaField } from "./Pickers";
+import { WalletActionPreview } from "../wallet/WalletNotice";
 import { taka } from "./RideCard";
 import styles from "./ride.module.css";
 
@@ -244,6 +245,8 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
 
   const routeBlocked = Boolean(pickup && destination && fare.status !== "ready");
 
+  const estimatedFare = fare.status === "ready" ? (fare.estimate.suggested ?? 0) : (source?.offeredAmount ?? 0);
+
   return (
     <form className={styles.narrow} onSubmit={(event) => void submit(event)} noValidate>
       <SubPageHeader title={existing ? t("ride.form.editRequest") : t("ride.needRide")} back={existing ? `/ride/requests/${existing.id}` : "/ride"} />
@@ -272,6 +275,7 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
       />
       <SubAreaField label={t("ride.subArea.label")} value={subArea} onChange={setSubArea} error={errors.fields.subAreaId} />
       <NotesField value={notes} onChange={setNotes} max={config?.notesMaxLength ?? 500} />
+      <WalletActionPreview sector="RIDE" role="TAKER" amount={estimatedFare} />
       <div className={styles.sticky}>
         <SubmitButton busy={busy} disabled={routeBlocked}>
           {existing ? t("ride.form.save") : t("ride.form.postRequest")}
@@ -389,6 +393,8 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
 
   const routeBlocked = !locked && Boolean(pickup && destination && fare.status !== "ready");
 
+  const perSeatFare = fare.status === "ready" ? (fare.estimate.suggested ?? 0) : (source?.farePerSeat ?? 0);
+
   return (
     <form className={styles.narrow} onSubmit={(event) => void submit(event)} noValidate>
       <SubPageHeader title={existing ? t("ride.form.editOffer") : t("ride.offerRide")} back={existing ? `/ride/offers/${existing.id}` : "/ride"} />
@@ -439,6 +445,7 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
         </>
       )}
       <div className={styles.sticky}>
+        <WalletActionPreview sector="RIDE" role="GIVER" amount={perSeatFare * (Number(seats) || 1)} />
         <SubmitButton busy={busy} disabled={routeBlocked}>
           {existing ? t("ride.form.save") : t("ride.form.postOffer")}
         </SubmitButton>
