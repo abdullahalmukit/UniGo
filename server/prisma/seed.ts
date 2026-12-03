@@ -46,8 +46,14 @@ for (const { code, sortOrder } of serviceCategories) {
 console.log(`Seeded ${serviceCategories.length} service categories.`);
 
 if ((await prisma.fareSetting.count()) === 0) {
-  await prisma.fareSetting.create({ data: { ratePerKm: 15 } });
-  console.log("Seeded default fare rate: 15 BDT/km.");
+  await prisma.fareSetting.create({
+    data: {
+      distanceThresholdKm: 5,
+      ratePerKm: 15,
+      rateAboveThreshold: 15,
+    },
+  });
+  console.log("Seeded default two-tier fare settings: threshold 5 km, <= threshold 15 BDT/km, > threshold 15 BDT/km.");
 }
 
 // The admin is not a student, so it stays UNVERIFIED. An existing account with

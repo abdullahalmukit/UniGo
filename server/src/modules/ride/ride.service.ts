@@ -689,6 +689,7 @@ export function rideConfig() {
   return {
     amount: rules.ride.amount,
     defaultRatePerKm: rules.ride.defaultRatePerKm,
+    defaultFareSettings: rules.ride.defaultFareSettings,
     passengers: rules.ride.passengers,
     notesMaxLength: rules.ride.notesMaxLength,
     searchRadiusKm: rules.ride.searchRadiusKm,

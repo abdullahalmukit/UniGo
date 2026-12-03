@@ -212,6 +212,39 @@ describe("automatic fare calculation", () => {
       amount: Math.round(5.23 * rules.ride.defaultRatePerKm),
     });
 
+    mockPrisma.fareSetting.findFirst.mockResolvedValue({
+      distanceThresholdKm: 5,
+      ratePerKm: 10,
+      rateAboveThreshold: 8,
+    });
+    // 5.23 km > 5 km threshold -> uses second tier rate (8)
+    const aboveThreshold = await calculateRideFare(campus, farmgate, now);
+    expect(aboveThreshold).toEqual({
+      distanceKm: 5.23,
+      ratePerKm: 8,
+      amount: 42,
+    });
+
+    // 5.00 km <= 5 km threshold -> uses first tier rate (10)
+    mockDrivingRoute.mockResolvedValue({ distanceMeters: 5000, durationSeconds: 800 });
+    const atThreshold = await calculateRideFare(campus, farmgate, now);
+    expect(atThreshold).toEqual({
+      distanceKm: 5,
+      ratePerKm: 10,
+      amount: 50,
+    });
+
+    // 3.00 km <= 5 km threshold -> uses first tier rate (10)
+    mockDrivingRoute.mockResolvedValue({ distanceMeters: 3000, durationSeconds: 500 });
+    const belowThreshold = await calculateRideFare(campus, farmgate, now);
+    expect(belowThreshold).toEqual({
+      distanceKm: 3,
+      ratePerKm: 10,
+      amount: 30,
+    });
+
+    // Backward-compatible legacy row without threshold / second rate falls back cleanly
+    mockDrivingRoute.mockResolvedValue({ distanceMeters: 5230, durationSeconds: 900 });
     mockPrisma.fareSetting.findFirst.mockResolvedValue({ ratePerKm: 20 });
     const withAdminRate = await calculateRideFare(campus, farmgate, now);
     expect(withAdminRate).toEqual({
@@ -243,6 +276,9 @@ describe("automatic fare calculation", () => {
     expect(await estimateFare(campus, farmgate)).toEqual({
       distanceKm: null,
       ratePerKm: rules.ride.defaultRatePerKm,
+      distanceThresholdKm: rules.ride.defaultFareSettings.distanceThresholdKm,
+      rateBelowOrEqual: rules.ride.defaultFareSettings.rateBelowOrEqual,
+      rateAbove: rules.ride.defaultFareSettings.rateAbove,
       suggested: null,
     });
   });

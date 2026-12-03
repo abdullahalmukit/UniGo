@@ -317,10 +317,16 @@ export const rules = {
     searchRadiusKm: [1, 2, 5],
     defaultSearchRadiusKm: 2,
     pageSize: 30,
-    // Suggested/automatic fare: route distance x the admin rate per km
+    // Suggested/automatic fare: two-tier distance-based rate per km
     fareEstimate: { timeout: 3000, cacheSize: 1000, cacheTtl: DAY, perUser: { window: MINUTE, max: 30 } },
     ratePerKm: { min: 1, max: 500 },
+    distanceThresholdKm: { min: 0.1, max: 500 },
     defaultRatePerKm: 15,
+    defaultFareSettings: {
+      distanceThresholdKm: 5,
+      rateBelowOrEqual: 15,
+      rateAbove: 15,
+    },
   },
 
   // B4: Food Delivery (proposal section 10, B4 decisions)

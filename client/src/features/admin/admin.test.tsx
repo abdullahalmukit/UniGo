@@ -30,6 +30,8 @@ const adminApi = vi.hoisted(() => ({
   universities: vi.fn(),
   subAreas: vi.fn(),
   auditLogs: vi.fn(),
+  fareSettings: vi.fn(),
+  setFareSettings: vi.fn(),
 }));
 vi.mock("./admin-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./admin-api")>()),
@@ -298,5 +300,72 @@ describe("audit log", () => {
         expect.objectContaining({ action: "USER_WARN", from: "2026-11-01T00:00:00.000+06:00", page: 1 }),
       ),
     );
+  });
+});
+
+describe("fare settings", () => {
+  it("configures two-tier distance threshold and rates and displays history", async () => {
+    state.current = signedInAs("SUPER_ADMIN");
+    const initial = {
+      current: 15,
+      currentSettings: { distanceThresholdKm: 5, rateBelowOrEqual: 15, rateAbove: 15 },
+      defaultRate: 15,
+      defaultSettings: { distanceThresholdKm: 5, rateBelowOrEqual: 15, rateAbove: 15 },
+      history: [
+        {
+          id: "f1",
+          distanceThresholdKm: 5,
+          rateBelowOrEqual: 15,
+          rateAbove: 15,
+          ratePerKm: 15,
+          effectiveFrom: "2026-12-01T10:00:00.000Z",
+        },
+      ],
+      limits: {
+        min: 1,
+        max: 500,
+        ratePerKm: { min: 1, max: 500 },
+        distanceThresholdKm: { min: 0.1, max: 500 },
+      },
+    };
+    const updated = {
+      ...initial,
+      current: 10,
+      currentSettings: { distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8 },
+      history: [
+        {
+          id: "f2",
+          distanceThresholdKm: 5,
+          rateBelowOrEqual: 10,
+          rateAbove: 8,
+          ratePerKm: 10,
+          effectiveFrom: "2026-12-04T00:00:00.000Z",
+        },
+        ...initial.history,
+      ],
+    };
+    adminApi.fareSettings.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated);
+    adminApi.setFareSettings.mockResolvedValueOnce(updated);
+
+    renderAt("/admin/fare-settings");
+
+    const thresholdInput = await screen.findByLabelText("Distance threshold (km)");
+    const rateBelowInput = screen.getByLabelText("Rate per km (≤ threshold, ৳)");
+    const rateAboveInput = screen.getByLabelText("Rate per km (> threshold, ৳)");
+
+    fireEvent.change(thresholdInput, { target: { value: "5" } });
+    fireEvent.change(rateBelowInput, { target: { value: "10" } });
+    fireEvent.change(rateAboveInput, { target: { value: "8" } });
+
+    expect(screen.getByText("Example: 5 km = ৳50, 6 km = ৳48")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(adminApi.setFareSettings).toHaveBeenCalledWith({
+      distanceThresholdKm: 5,
+      rateBelowOrEqual: 10,
+      rateAbove: 8,
+    });
+    expect(await screen.findByText("The new fare settings apply from now.")).toBeInTheDocument();
   });
 });

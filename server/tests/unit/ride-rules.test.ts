@@ -33,6 +33,14 @@ describe("suggested fare (proposal 8.2)", () => {
     expect(suggestedAmount(0.3, 12)).toBe(10);
     expect(suggestedAmount(400, 12)).toBe(1000);
   });
+
+  it("supports two-tier distance-based fare calculation (<= threshold vs > threshold)", () => {
+    const twoTier = { distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8 };
+    expect(suggestedAmount(3, twoTier)).toBe(30);
+    expect(suggestedAmount(5, twoTier)).toBe(50);
+    expect(suggestedAmount(6, twoTier)).toBe(48);
+    expect(suggestedAmount(10, twoTier)).toBe(80);
+  });
 });
 
 describe("cache and spaced queue", () => {

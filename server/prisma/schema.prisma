@@ -1639,11 +1639,13 @@ model Banner {
 
 // One row per change; the newest row with effectiveFrom <= now is current.
 model FareSetting {
-  id            String   @id @default(uuid(7)) @db.Char(36)
-  ratePerKm     Decimal  @map("rate_per_km") @db.Decimal(8, 2)
-  effectiveFrom DateTime @default(now()) @map("effective_from")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id                  String   @id @default(uuid(7)) @db.Char(36)
+  distanceThresholdKm Decimal  @default(5) @map("distance_threshold_km") @db.Decimal(8, 2)
+  ratePerKm           Decimal  @map("rate_per_km") @db.Decimal(8, 2)
+  rateAboveThreshold  Decimal? @map("rate_above_threshold") @db.Decimal(8, 2)
+  effectiveFrom       DateTime @default(now()) @map("effective_from")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
 
   @@index([effectiveFrom])
   @@map("fare_settings")

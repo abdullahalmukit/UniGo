@@ -178,11 +178,31 @@ const query = (params: Record<string, string | number | undefined>) => {
   return text ? `?${text}` : "";
 };
 
+export type FareTierSettings = {
+  distanceThresholdKm: number;
+  rateBelowOrEqual: number;
+  rateAbove: number;
+};
+
 export type FareSettings = {
   current: number | null;
+  currentSettings?: FareTierSettings | null;
   defaultRate?: number;
-  history: { id: string; ratePerKm: number; effectiveFrom: string }[];
-  limits: { min: number; max: number };
+  defaultSettings?: FareTierSettings;
+  history: {
+    id: string;
+    distanceThresholdKm?: number;
+    rateBelowOrEqual?: number;
+    rateAbove?: number;
+    ratePerKm: number;
+    effectiveFrom: string;
+  }[];
+  limits: {
+    min: number;
+    max: number;
+    ratePerKm?: { min: number; max: number };
+    distanceThresholdKm?: { min: number; max: number };
+  };
 };
 
 export const adminApi = {
@@ -190,6 +210,8 @@ export const adminApi = {
 
   // B3a: Fare Settings (Super Admin)
   fareSettings: () => api<FareSettings>("/admin/fare-settings"),
+  setFareSettings: (input: FareTierSettings) =>
+    api<FareSettings>("/admin/fare-settings", { method: "POST", body: input }),
   setFareRate: (ratePerKm: number) => api<FareSettings>("/admin/fare-settings", { method: "POST", body: { ratePerKm } }),
 
   idCards: (status: "PENDING" | "VERIFIED" | "REJECTED", page = 1) =>

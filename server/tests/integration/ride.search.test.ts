@@ -96,21 +96,49 @@ describe("suggested fare (proposal 8.2)", () => {
   const estimate = (token: string) =>
     api().get("/api/rides/fare-estimate").query({ fromLat: 23.8103, fromLng: 90.4125, toLat: 23.7576, toLng: 90.3899 }).set(bearer(token));
 
-  it("is the route distance times the active rate (or defaultRatePerKm), and null suggested when route fails", async () => {
+  it("is the route distance times the active two-tier rate (or defaultFareSettings), and null suggested when route fails", async () => {
     const user = await verifiedUser();
     fakeOsrm(7480);
     expect((await estimate(user.accessToken)).body).toEqual({
       distanceKm: 7.48,
       ratePerKm: rules.ride.defaultRatePerKm,
+      distanceThresholdKm: rules.ride.defaultFareSettings.distanceThresholdKm,
+      rateBelowOrEqual: rules.ride.defaultFareSettings.rateBelowOrEqual,
+      rateAbove: rules.ride.defaultFareSettings.rateAbove,
       suggested: Math.round(7.48 * rules.ride.defaultRatePerKm),
     });
-    await prisma.fareSetting.create({ data: { ratePerKm: 12.5 } });
-    expect((await estimate(user.accessToken)).body).toEqual({ distanceKm: 7.48, ratePerKm: 12.5, suggested: 94 });
+    await prisma.fareSetting.create({ data: { distanceThresholdKm: 5, ratePerKm: 10, rateAboveThreshold: 8 } });
+    expect((await estimate(user.accessToken)).body).toEqual({
+      distanceKm: 7.48,
+      ratePerKm: 8,
+      distanceThresholdKm: 5,
+      rateBelowOrEqual: 10,
+      rateAbove: 8,
+      suggested: 60,
+    });
+
+    fakeOsrm(5000);
+    const atThreshold = await api().get("/api/rides/fare-estimate").query({ fromLat: 23.81, fromLng: 90.41, toLat: 23.76, toLng: 90.39 }).set(bearer(user.accessToken));
+    expect(atThreshold.body).toEqual({
+      distanceKm: 5,
+      ratePerKm: 10,
+      distanceThresholdKm: 5,
+      rateBelowOrEqual: 10,
+      rateAbove: 8,
+      suggested: 50,
+    });
 
     fakeOsrm(null);
     // Cached distance is used again; a new route with OSRM down gives none
     const other = await api().get("/api/rides/fare-estimate").query({ fromLat: 23.7, fromLng: 90.3, toLat: 23.75, toLng: 90.35 }).set(bearer(user.accessToken));
-    expect(other.body).toEqual({ distanceKm: null, ratePerKm: 12.5, suggested: null });
+    expect(other.body).toEqual({
+      distanceKm: null,
+      ratePerKm: 10,
+      distanceThresholdKm: 5,
+      rateBelowOrEqual: 10,
+      rateAbove: 8,
+      suggested: null,
+    });
   });
 
   it("is limited per user, since the route server is a public one", async () => {
@@ -122,22 +150,49 @@ describe("suggested fare (proposal 8.2)", () => {
 });
 
 describe("Fare Settings (Super Admin)", () => {
-  it("sets a new rate, keeps the history and writes the Audit Log", async () => {
+  it("sets two-tier distance fare settings, keeps the history, supports legacy payloads, and writes the Audit Log", async () => {
     const admin = await registerUser({ role: "SUPER_ADMIN", studentVerificationStatus: "VERIFIED" });
     const moderator = await registerUser({ role: "MODERATOR", studentVerificationStatus: "VERIFIED" });
     expect((await api().get("/api/admin/fare-settings").set(bearer(moderator.accessToken))).status).toBe(403);
 
-    await api().post("/api/admin/fare-settings").set(bearer(admin.accessToken)).send({ ratePerKm: 10 });
-    const second = await api().post("/api/admin/fare-settings").set(bearer(admin.accessToken)).send({ ratePerKm: 12.345 });
+    await api()
+      .post("/api/admin/fare-settings")
+      .set(bearer(admin.accessToken))
+      .send({ distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8 });
+    const second = await api()
+      .post("/api/admin/fare-settings")
+      .set(bearer(admin.accessToken))
+      .send({ distanceThresholdKm: 6.5, rateBelowOrEqual: 12.345, rateAbove: 9.876 });
     expect(second.status).toBe(201);
     expect(second.body.current).toBe(12.35);
-    expect(second.body.history.map((h: { ratePerKm: number }) => h.ratePerKm)).toEqual([12.35, 10]);
+    expect(second.body.currentSettings).toEqual({
+      distanceThresholdKm: 6.5,
+      rateBelowOrEqual: 12.35,
+      rateAbove: 9.88,
+    });
+    expect(
+      second.body.history.map((h: { distanceThresholdKm: number; rateBelowOrEqual: number; rateAbove: number }) => ({
+        distanceThresholdKm: h.distanceThresholdKm,
+        rateBelowOrEqual: h.rateBelowOrEqual,
+        rateAbove: h.rateAbove,
+      })),
+    ).toEqual([
+      { distanceThresholdKm: 6.5, rateBelowOrEqual: 12.35, rateAbove: 9.88 },
+      { distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8 },
+    ]);
+    expect((await api().post("/api/admin/fare-settings").set(bearer(admin.accessToken)).send({ distanceThresholdKm: 0, rateBelowOrEqual: 10, rateAbove: 8 })).status).toBe(400);
     expect((await api().post("/api/admin/fare-settings").set(bearer(admin.accessToken)).send({ ratePerKm: 0 })).status).toBe(400);
 
     const audit = await prisma.auditLog.findMany({ where: { action: "FARE_RATE_SET" }, orderBy: { createdAt: "asc" } });
     expect(audit.map((a) => [a.oldValue, a.newValue])).toEqual([
-      [{ ratePerKm: null }, { ratePerKm: 10 }],
-      [{ ratePerKm: 10 }, { ratePerKm: 12.35 }],
+      [
+        { distanceThresholdKm: null, rateBelowOrEqual: null, rateAbove: null, ratePerKm: null },
+        { distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8, ratePerKm: 10 },
+      ],
+      [
+        { distanceThresholdKm: 5, rateBelowOrEqual: 10, rateAbove: 8, ratePerKm: 10 },
+        { distanceThresholdKm: 6.5, rateBelowOrEqual: 12.35, rateAbove: 9.88, ratePerKm: 12.35 },
+      ],
     ]);
   });
 });
