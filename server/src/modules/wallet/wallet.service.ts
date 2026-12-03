@@ -1,14 +1,18 @@
-import { Prisma, type WalletTopupStatus, type WalletTxType } from "../../generated/prisma/client.js";
+import { Prisma, type SettlementMethod, type WalletTopupStatus, type WalletTxType } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/app-error.js";
+import { dhakaDateString, dhakaWallTime, startOfDhakaDay } from "../../utils/time.js";
 import { recordAudit } from "../admin/audit-log.js";
 import type { EngineActivity } from "../activities/engine.js";
 import type { Tx } from "../activities/transaction.js";
 import {
   buildWalletPreview,
+  computeRevenueSummary,
   computeSectorFee,
   DEFAULT_WALLET_SETTINGS,
   DEMO_WALLET_STEP,
+  getDhakaDayBounds,
+  getDhakaMonthBounds,
   roundTaka,
   type WalletRole,
   type WalletSector,
@@ -157,7 +161,7 @@ export async function getMyWallet(userId: string) {
     prisma.walletTransaction.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
-      take: 40,
+      take: 10,
     }),
     prisma.walletTopupRequest.findMany({
       where: { userId },
@@ -241,6 +245,85 @@ export async function demoAdjustWallet(userId: string, action: "ADD" | "SUBTRACT
   });
 
   return getMyWallet(userId);
+}
+
+export type WalletTxFilterInput = {
+  page: number;
+  pageSize: number;
+  date?: string;
+  month?: string;
+  type?: WalletTxType | "";
+  sector?: WalletSector | "";
+};
+
+function buildWalletTxWhere(filter: WalletTxFilterInput, userId?: string): Prisma.WalletTransactionWhereInput {
+  const where: Prisma.WalletTransactionWhereInput = {};
+  if (userId) where.userId = userId;
+  if (filter.type) where.type = filter.type;
+  if (filter.sector) where.sector = filter.sector;
+
+  if (filter.date) {
+    const { start, end } = getDhakaDayBounds(filter.date);
+    where.createdAt = { gte: start, lt: end };
+  } else if (filter.month) {
+    const { start, end } = getDhakaMonthBounds(filter.month);
+    where.createdAt = { gte: start, lt: end };
+  }
+  return where;
+}
+
+async function queryWalletTransactions(where: Prisma.WalletTransactionWhereInput, page: number, pageSize: number, includeUser: boolean) {
+  const [total, items, creditAgg, debitAgg] = await Promise.all([
+    prisma.walletTransaction.count({ where }),
+    prisma.walletTransaction.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      ...(includeUser
+        ? { include: { user: { select: { email: true, profile: { select: { fullName: true } } } } } }
+        : {}),
+    }),
+    prisma.walletTransaction.aggregate({ where: { ...where, amount: { gt: 0 } }, _sum: { amount: true } }),
+    prisma.walletTransaction.aggregate({ where: { ...where, amount: { lt: 0 } }, _sum: { amount: true } }),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return {
+    items: items.map((t) => {
+      const userObj = "user" in t ? (t as { user?: { email: string; profile: { fullName: string } | null } }).user : undefined;
+      return {
+        id: t.id,
+        userId: t.userId,
+        ...(userObj ? { userName: userObj.profile?.fullName ?? userObj.email } : {}),
+        type: t.type,
+        amount: Number(t.amount),
+        balanceBefore: Number(t.balanceBefore),
+        balanceAfter: Number(t.balanceAfter),
+        activityId: t.activityId,
+        sector: t.sector,
+        note: t.note,
+        createdAt: t.createdAt,
+      };
+    }),
+    total,
+    page,
+    pageSize,
+    totalPages,
+    hasMore: page < totalPages,
+    summary: {
+      totalCredits: roundTaka(Number(creditAgg._sum.amount ?? 0)),
+      totalDebits: roundTaka(Math.abs(Number(debitAgg._sum.amount ?? 0))),
+    },
+  };
+}
+
+export async function listMyWalletTransactions(userId: string, filter: WalletTxFilterInput) {
+  return queryWalletTransactions(buildWalletTxWhere(filter, userId), filter.page, filter.pageSize, false);
+}
+
+export async function adminListWalletTransactions(filter: WalletTxFilterInput) {
+  return queryWalletTransactions(buildWalletTxWhere(filter), filter.page, filter.pageSize, true);
 }
 
 export async function submitTopupRequest(
@@ -443,8 +526,43 @@ export async function settleLateCancellationPenalty(tx: Tx, activity: EngineActi
 
 // ---- Admin functions ----------------------------------------------------------
 
-export async function adminWalletOverview() {
-  const [settings, walletAgg, pendingTopups, feeBySector, penaltyAgg, compensationAgg, recentTx] = await Promise.all([
+async function computeRevenueTotals(db: Db, since?: Date) {
+  const createdFilter = since ? { createdAt: { gte: since } } : {};
+  const [feeAgg, penaltyAgg, compensationAgg, settlementAgg] = await Promise.all([
+    db.walletTransaction.aggregate({ where: { type: "PLATFORM_FEE", ...createdFilter }, _sum: { amount: true } }),
+    db.walletTransaction.aggregate({ where: { type: "PENALTY", ...createdFilter }, _sum: { amount: true } }),
+    db.walletTransaction.aggregate({ where: { type: "COMPENSATION", ...createdFilter }, _sum: { amount: true } }),
+    since
+      ? Promise.resolve({ _sum: { amount: null } })
+      : db.platformRevenueSettlement.aggregate({ _sum: { amount: true } }),
+  ]);
+
+  return computeRevenueSummary({
+    feeRevenue: Math.abs(Number(feeAgg._sum.amount ?? 0)),
+    penaltyGross: Math.abs(Number(penaltyAgg._sum.amount ?? 0)),
+    compensationPaid: Number(compensationAgg._sum.amount ?? 0),
+    withdrawnTotal: Number(settlementAgg._sum.amount ?? 0),
+  });
+}
+
+export async function adminWalletOverview(now = new Date()) {
+  const todayStart = startOfDhakaDay(now);
+  const monthStart = dhakaWallTime(`${dhakaDateString(now).slice(0, 7)}-01`, 0, 0);
+
+  const [
+    settings,
+    walletAgg,
+    pendingTopups,
+    feeBySector,
+    allTimeRevenue,
+    todayRevenue,
+    monthRevenue,
+    realTopupAgg,
+    demoAddAgg,
+    demoSubAgg,
+    recentSettlements,
+    recentTx,
+  ] = await Promise.all([
     getWalletSettings(),
     prisma.wallet.aggregate({ _sum: { balance: true, totalRecharged: true, totalFeesPaid: true }, _count: true }),
     prisma.walletTopupRequest.count({ where: { status: "PENDING" } }),
@@ -454,8 +572,17 @@ export async function adminWalletOverview() {
       _sum: { amount: true },
       _count: true,
     }),
-    prisma.walletTransaction.aggregate({ where: { type: "PENALTY" }, _sum: { amount: true }, _count: true }),
-    prisma.walletTransaction.aggregate({ where: { type: "COMPENSATION" }, _sum: { amount: true } }),
+    computeRevenueTotals(prisma),
+    computeRevenueTotals(prisma, todayStart),
+    computeRevenueTotals(prisma, monthStart),
+    prisma.walletTransaction.aggregate({ where: { type: "TOPUP" }, _sum: { amount: true } }),
+    prisma.walletTransaction.aggregate({ where: { type: "DEMO_ADD" }, _sum: { amount: true } }),
+    prisma.walletTransaction.aggregate({ where: { type: "DEMO_SUBTRACT" }, _sum: { amount: true } }),
+    prisma.platformRevenueSettlement.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      include: { settledBy: { select: { email: true, profile: { select: { fullName: true } } } } },
+    }),
     prisma.walletTransaction.findMany({
       orderBy: { createdAt: "desc" },
       take: 25,
@@ -469,18 +596,15 @@ export async function adminWalletOverview() {
     FOOD: { revenue: 0, count: 0 },
     SERVICE: { revenue: 0, count: 0 },
   };
-  let totalFeeRevenue = 0;
   for (const row of feeBySector) {
     const rev = Math.abs(Number(row._sum.amount ?? 0));
-    totalFeeRevenue = roundTaka(totalFeeRevenue + rev);
     if (row.sector && sectorTotals[row.sector]) {
       sectorTotals[row.sector] = { revenue: rev, count: row._count };
     }
   }
 
-  const penaltyGross = Math.abs(Number(penaltyAgg._sum.amount ?? 0));
-  const compensationPaid = Number(compensationAgg._sum.amount ?? 0);
-  const netPenaltyRevenue = Math.max(0, roundTaka(penaltyGross - compensationPaid));
+  const realTopupsTotal = roundTaka(Number(realTopupAgg._sum.amount ?? 0));
+  const demoCreditsNet = roundTaka(Number(demoAddAgg._sum.amount ?? 0) + Number(demoSubAgg._sum.amount ?? 0));
 
   return {
     settings,
@@ -488,12 +612,28 @@ export async function adminWalletOverview() {
       walletsCount: walletAgg._count,
       totalUserBalances: Number(walletAgg._sum.balance ?? 0),
       totalRecharged: Number(walletAgg._sum.totalRecharged ?? 0),
+      realTopupsTotal,
+      demoCreditsNet,
       pendingTopups,
-      totalFeeRevenue,
-      netPenaltyRevenue,
-      totalUniGoIncome: roundTaka(totalFeeRevenue + netPenaltyRevenue),
+      totalFeeRevenue: allTimeRevenue.totalFeeRevenue,
+      netPenaltyRevenue: allTimeRevenue.netPenaltyRevenue,
+      totalUniGoIncome: allTimeRevenue.totalUniGoIncome,
+      todayIncome: todayRevenue.totalUniGoIncome,
+      monthIncome: monthRevenue.totalUniGoIncome,
+      totalWithdrawn: allTimeRevenue.totalWithdrawn,
+      availableToWithdraw: allTimeRevenue.availableToWithdraw,
     },
     sectorTotals,
+    recentSettlements: recentSettlements.map((s) => ({
+      id: s.id,
+      amount: Number(s.amount),
+      method: s.method,
+      destination: s.destination,
+      reference: s.reference,
+      note: s.note,
+      settledByName: s.settledBy.profile?.fullName ?? s.settledBy.email,
+      createdAt: s.createdAt,
+    })),
     recentTransactions: recentTx.map((t) => ({
       id: t.id,
       userId: t.userId,
@@ -664,5 +804,73 @@ export async function adminAdjustUserWallet(
       ipAddress,
     });
     return result.wallet;
+  });
+}
+
+export async function adminCreateSettlement(
+  adminId: string,
+  input: {
+    amount: number;
+    method: SettlementMethod;
+    destination: string;
+    reference?: string;
+    note?: string;
+  },
+  ipAddress?: string,
+) {
+  const amount = roundTaka(input.amount);
+  if (amount <= 0) {
+    throw new AppError(400, "INVALID_SETTLEMENT_AMOUNT", "Settlement amount must be greater than ৳0");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // Serialize concurrent revenue settlements so available balance cannot be over-withdrawn.
+    await tx.$queryRaw`SELECT id FROM platform_revenue_settlements FOR UPDATE`;
+    const revenue = await computeRevenueTotals(tx);
+    if (amount > revenue.availableToWithdraw) {
+      throw new AppError(
+        400,
+        "EXCEEDS_AVAILABLE_REVENUE",
+        `Only ৳${revenue.availableToWithdraw} in earned UniGo revenue is available to withdraw (user wallet balances cannot be withdrawn).`,
+      );
+    }
+
+    const created = await tx.platformRevenueSettlement.create({
+      data: {
+        amount: decimal(amount),
+        method: input.method,
+        destination: input.destination.trim(),
+        reference: input.reference?.trim() || null,
+        note: input.note?.trim() || null,
+        settledById: adminId,
+      },
+      include: { settledBy: { select: { email: true, profile: { select: { fullName: true } } } } },
+    });
+
+    await recordAudit(tx, {
+      adminId,
+      action: "PLATFORM_REVENUE_SETTLED",
+      targetType: "platform_revenue_settlement",
+      targetId: created.id,
+      newValue: {
+        amount,
+        method: created.method,
+        destination: created.destination,
+        reference: created.reference,
+        availableAfter: roundTaka(revenue.availableToWithdraw - amount),
+      },
+      ipAddress,
+    });
+
+    return {
+      id: created.id,
+      amount: Number(created.amount),
+      method: created.method,
+      destination: created.destination,
+      reference: created.reference,
+      note: created.note,
+      settledByName: created.settledBy.profile?.fullName ?? created.settledBy.email,
+      createdAt: created.createdAt,
+    };
   });
 }

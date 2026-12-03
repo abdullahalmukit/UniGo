@@ -1,14 +1,19 @@
 import { Router } from "express";
 import { authenticate, authUser } from "../../middleware/authenticate.js";
 import { parseInput, validateBody } from "../../middleware/validate.js";
-import { demoAdjustWallet, getMyWallet, getWalletActionPreview, submitTopupRequest } from "./wallet.service.js";
-import { demoAdjustSchema, previewQuerySchema, topupRequestSchema } from "./wallet.validation.js";
+import { demoAdjustWallet, getMyWallet, getWalletActionPreview, listMyWalletTransactions, submitTopupRequest } from "./wallet.service.js";
+import { demoAdjustSchema, previewQuerySchema, topupRequestSchema, walletTxQuerySchema } from "./wallet.validation.js";
 
 export const walletRouter = Router();
 walletRouter.use(authenticate);
 
 walletRouter.get("/", async (req, res) => {
   res.json(await getMyWallet(authUser(req).id));
+});
+
+walletRouter.get("/transactions", async (req, res) => {
+  const query = parseInput(walletTxQuerySchema, req.query);
+  res.json(await listMyWalletTransactions(authUser(req).id, query));
 });
 
 walletRouter.get("/preview", async (req, res) => {

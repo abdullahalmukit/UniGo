@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
-import { FormAlert } from "../../components/form";
+import { FormAlert, TextField } from "../../components/form";
 import { buttonStyles, PageHeader, Section } from "../../components/ui";
 import { VerificationChip } from "../../components/VerificationChip";
 import { useSession } from "../../app/use-session";
 import { Avatar } from "../../components/Avatar";
 import { fileUrl } from "../account/account-api";
+import { taka } from "../ride/RideCard";
+import { adminAdjustUserWallet } from "../wallet/wallet-api";
 import { adminApi, type AccountAction, type UserDetail } from "./admin-api";
 import {
   AccountStatusChip,
@@ -62,10 +64,12 @@ function UserDetailView({ user, onChanged }: { user: UserDetail; onChanged: () =
   const session = useSession();
   const myId = session.status === "authenticated" ? session.session.user.id : null;
   const [action, setAction] = useState<AccountAction | null>(null);
+  const [walletOpen, setWalletOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const date = (value: string | null) => formatDateTime(value, i18n.language);
 
   const canAct = role === "SUPER_ADMIN" && user.id !== myId && user.role !== "SUPER_ADMIN";
+  const canAdjustWallet = role === "SUPER_ADMIN";
 
   return (
     <div className={styles.stack}>
@@ -116,6 +120,27 @@ function UserDetailView({ user, onChanged }: { user: UserDetail; onChanged: () =
           <dd>{date(user.createdAt)}</dd>
           <dt>{t("admin.users.lastLogin")}</dt>
           <dd>{date(user.lastLoginAt)}</dd>
+          {user.wallet && (
+            <>
+              <dt>{t("admin.users.walletBalance")}</dt>
+              <dd>
+                ৳{taka(user.wallet.balance, i18n.language)}
+                {canAdjustWallet && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className={buttonStyles.secondary}
+                      style={{ padding: "2px 8px", fontSize: "0.85rem" }}
+                      onClick={() => setWalletOpen(true)}
+                    >
+                      {t("admin.users.adjustWallet")}
+                    </button>
+                  </>
+                )}
+              </dd>
+            </>
+          )}
           {user.suspendedUntil && (
             <>
               <dt>{t("admin.users.suspension")}</dt>
@@ -203,6 +228,16 @@ function UserDetailView({ user, onChanged }: { user: UserDetail; onChanged: () =
           }}
         />
       )}
+      {walletOpen && (
+        <WalletAdjustSheet
+          user={user}
+          onClose={() => setWalletOpen(false)}
+          onDone={() => {
+            setNotice(t("admin.users.walletAdjusted"));
+            onChanged();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -246,6 +281,37 @@ function ActionSheet({
         <DateTimeField label={t("admin.actions.endsAt")} value={endsAt} onChange={setEndsAt} hint={t("admin.actions.restrictEndHint")} />
       )}
       <p className={styles.muted}>{t("admin.actions.emailNote")}</p>
+    </ConfirmSheet>
+  );
+}
+
+function WalletAdjustSheet({
+  user,
+  onClose,
+  onDone,
+}: {
+  user: UserDetail;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation();
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+
+  return (
+    <ConfirmSheet
+      title={t("admin.users.adjustWalletTitle", { name: user.profile?.fullName ?? user.email })}
+      open
+      onClose={onClose}
+      confirmLabel={t("admin.users.adjustWalletConfirm")}
+      onConfirm={async () => {
+        await adminAdjustUserWallet(user.id, { amount: Number(amount), note: note.trim() });
+        onDone();
+      }}
+    >
+      <p className={styles.muted}>{t("admin.users.adjustWalletHint")}</p>
+      <TextField label={t("admin.users.adjustWalletAmount")} type="number" value={amount} onChange={setAmount} placeholder="50 or -20" />
+      <TextAreaField label={t("admin.reason")} value={note} onChange={setNote} />
     </ConfirmSheet>
   );
 }

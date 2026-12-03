@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Minus, Plus, Wallet } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { FormAlert, SubmitButton } from "../../components/form";
 import { useToast } from "../../components/toast";
@@ -7,7 +7,14 @@ import { formatRideTime } from "../../lib/dates";
 import { formErrors } from "../../lib/errors";
 import { SkeletonList, SubPageHeader } from "../account/SubPage";
 import { taka } from "../ride/RideCard";
-import { demoAdjustWallet, submitTopupRequest, useWallet } from "./wallet-api";
+import {
+  demoAdjustWallet,
+  listMyWalletTransactions,
+  submitTopupRequest,
+  useWallet,
+  type WalletTransactionsPage,
+  type WalletTxType,
+} from "./wallet-api";
 import styles from "./WalletPage.module.css";
 
 const bdt = (amount: number, lang: string) => `৳${taka(amount, lang)}`;
@@ -25,6 +32,35 @@ export function WalletPage() {
   const [trxId, setTrxId] = useState("");
   const [topupBusy, setTopupBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [txPage, setTxPage] = useState(1);
+  const [txMonth, setTxMonth] = useState("");
+  const [txDate, setTxDate] = useState("");
+  const [txType, setTxType] = useState<WalletTxType | "">("");
+  const [txData, setTxData] = useState<WalletTransactionsPage | null>(null);
+  const [txLoading, setTxLoading] = useState(false);
+
+  const loadTransactions = useCallback(async () => {
+    setTxLoading(true);
+    try {
+      const res = await listMyWalletTransactions({
+        page: txPage,
+        pageSize: 8,
+        month: txDate ? undefined : txMonth || undefined,
+        date: txDate || undefined,
+        type: txType || undefined,
+      });
+      setTxData(res);
+    } catch {
+      setTxData(null);
+    } finally {
+      setTxLoading(false);
+    }
+  }, [txPage, txMonth, txDate, txType]);
+
+  useEffect(() => {
+    if (wallet) void loadTransactions();
+  }, [wallet?.balance, wallet?.transactions.length, loadTransactions]);
 
   if (!wallet) {
     return (
@@ -275,31 +311,184 @@ export function WalletPage() {
       </section>
 
       {/* Transaction History */}
-      <section className={styles.card}>
+      <UserTransactionsSection
+        wallet={wallet}
+        txData={txData}
+        txLoading={txLoading}
+        page={txPage}
+        month={txMonth}
+        date={txDate}
+        type={txType}
+        lang={lang}
+        onPage={setTxPage}
+        onMonth={(value) => {
+          setTxMonth(value);
+          setTxDate("");
+          setTxPage(1);
+        }}
+        onDate={(value) => {
+          setTxDate(value);
+          if (value) setTxMonth(value.slice(0, 7));
+          setTxPage(1);
+        }}
+        onType={(value) => {
+          setTxType(value);
+          setTxPage(1);
+        }}
+        onClear={() => {
+          setTxMonth("");
+          setTxDate("");
+          setTxType("");
+          setTxPage(1);
+        }}
+      />
+    </div>
+  );
+}
+
+const TX_TYPES: WalletTxType[] = [
+  "TOPUP",
+  "PLATFORM_FEE",
+  "PENALTY",
+  "COMPENSATION",
+  "ADMIN_ADJUST",
+  "DEMO_ADD",
+  "DEMO_SUBTRACT",
+];
+
+function UserTransactionsSection({
+  wallet,
+  txData,
+  txLoading,
+  page,
+  month,
+  date,
+  type,
+  lang,
+  onPage,
+  onMonth,
+  onDate,
+  onType,
+  onClear,
+}: {
+  wallet: NonNullable<ReturnType<typeof useWallet>["wallet"]>;
+  txData: WalletTransactionsPage | null;
+  txLoading: boolean;
+  page: number;
+  month: string;
+  date: string;
+  type: WalletTxType | "";
+  lang: string;
+  onPage: (page: number) => void;
+  onMonth: (value: string) => void;
+  onDate: (value: string) => void;
+  onType: (value: WalletTxType | "") => void;
+  onClear: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasFilters = Boolean(month || date || type);
+  const items = txData ? txData.items : !hasFilters && page === 1 ? wallet.transactions : [];
+  const total = txData ? txData.total : items.length;
+  const pageSize = txData?.pageSize ?? 8;
+  const totalPages = txData?.totalPages ?? 1;
+
+  return (
+    <section className={styles.card}>
+      <div className={styles.txHeader}>
         <h2 className={styles.cardTitle}>{t("wallet.history.title")}</h2>
-        {wallet.transactions.length === 0 ? (
-          <p className={styles.demoSub}>{t("wallet.history.empty")}</p>
-        ) : (
-          <div className={styles.txList}>
-            {wallet.transactions.map((tx) => (
-              <div key={tx.id} className={styles.txRow}>
-                <div className={styles.txLeft}>
-                  <span className={styles.txNote}>
-                    {tx.note ?? t(`wallet.txType.${tx.type}`)}
-                    {tx.sector ? ` • ${tx.sector}` : ""}
-                  </span>
-                  <span className={styles.txMeta}>
-                    {formatRideTime(tx.createdAt, lang)} • {t("wallet.history.after", { balance: bdt(tx.balanceAfter, lang) })}
-                  </span>
+        {hasFilters && (
+          <button type="button" className={styles.txPagerBtn} onClick={onClear}>
+            {t("wallet.history.clearFilters")}
+          </button>
+        )}
+      </div>
+
+      <div className={styles.txFilters}>
+        <label className={styles.field}>
+          {t("wallet.history.month")}
+          <input type="month" className={styles.input} value={month} onChange={(e) => onMonth(e.target.value)} />
+        </label>
+        <label className={styles.field}>
+          {t("wallet.history.date")}
+          <input type="date" className={styles.input} value={date} onChange={(e) => onDate(e.target.value)} />
+        </label>
+        <label className={styles.field}>
+          {t("wallet.history.type")}
+          <select
+            className={styles.select}
+            value={type}
+            onChange={(e) => onType(e.target.value as WalletTxType | "")}
+          >
+            <option value="">{t("activity.filters.all")}</option>
+            {TX_TYPES.map((txType) => (
+              <option key={txType} value={txType}>
+                {t(`wallet.txType.${txType}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {txData && total > 0 && (
+        <div className={styles.txSummary}>
+          <span>{t("wallet.history.count", { count: total })}</span>
+          <span className={styles.txSummaryAmounts}>
+            <span className={styles.txAmountPos}>+{bdt(txData.summary.totalCredits, lang)}</span>
+            <span className={styles.txAmountNeg}>-{bdt(txData.summary.totalDebits, lang)}</span>
+          </span>
+        </div>
+      )}
+
+      {txLoading && items.length === 0 ? (
+        <p className={styles.demoSub}>{t("admin.loading")}</p>
+      ) : items.length === 0 ? (
+        <p className={styles.demoSub}>{hasFilters ? t("wallet.history.emptyFiltered") : t("wallet.history.empty")}</p>
+      ) : (
+        <div className={styles.txList}>
+          {items.map((tx) => (
+            <div key={tx.id} className={styles.txRow}>
+              <div className={styles.txLeft}>
+                <div className={styles.txBadges}>
+                  <span className={styles.txBadge}>{t(`wallet.txType.${tx.type}`)}</span>
+                  {tx.sector && <span className={styles.txBadge}>{tx.sector}</span>}
                 </div>
-                <span className={tx.amount >= 0 ? styles.txAmountPos : styles.txAmountNeg}>
-                  {tx.amount >= 0 ? `+${bdt(tx.amount, lang)}` : `-${bdt(Math.abs(tx.amount), lang)}`}
+                <span className={styles.txNote}>{tx.note ?? t(`wallet.txType.${tx.type}`)}</span>
+                <span className={styles.txMeta}>
+                  {formatRideTime(tx.createdAt, lang)} • {t("wallet.history.after", { balance: bdt(tx.balanceAfter, lang) })}
                 </span>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
+              <span className={tx.amount >= 0 ? styles.txAmountPos : styles.txAmountNeg}>
+                {tx.amount >= 0 ? `+${bdt(tx.amount, lang)}` : `-${bdt(Math.abs(tx.amount), lang)}`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {totalPages > 1 && (
+        <div className={styles.txPager}>
+          <button
+            type="button"
+            className={styles.txPagerBtn}
+            disabled={page <= 1 || txLoading}
+            onClick={() => onPage(page - 1)}
+          >
+            {t("admin.previous")}
+          </button>
+          <span className={styles.txMeta}>
+            {t("admin.pageOf", { page, pages: totalPages })} ({Math.min(total, (page - 1) * pageSize + 1)}–
+            {Math.min(total, page * pageSize)} / {total})
+          </span>
+          <button
+            type="button"
+            className={styles.txPagerBtn}
+            disabled={page >= totalPages || txLoading}
+            onClick={() => onPage(page + 1)}
+          >
+            {t("admin.next")}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

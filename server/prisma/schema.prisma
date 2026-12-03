@@ -370,6 +370,12 @@ enum WalletTopupStatus {
   REJECTED
 }
 
+enum SettlementMethod {
+  BANK
+  BKASH
+  NAGAD
+}
+
 // ============================================================================
 // People
 // ============================================================================
@@ -466,8 +472,9 @@ model User {
   paymentsMarked               PaymentRecord[]         @relation("PaymentMarkedBy")
   // B3b-2: payments this user receives (the rider for rides)
   paymentsReceived             PaymentRecord[]         @relation("PaymentPayee")
-  auditLogs                    AuditLog[]              @relation("AuditAdmin")
-  auditLogsAbout               AuditLog[]              @relation("AuditTargetUser")
+  auditLogs                    AuditLog[]                  @relation("AuditAdmin")
+  auditLogsAbout               AuditLog[]                  @relation("AuditTargetUser")
+  platformRevenueSettlements   PlatformRevenueSettlement[] @relation("PlatformSettlementAdmin")
   wallet                       Wallet?
   walletTransactions           WalletTransaction[]
   walletTopupRequests          WalletTopupRequest[]    @relation("WalletTopupUser")
@@ -1804,4 +1811,22 @@ model WalletSetting {
 
   @@index([createdAt])
   @@map("wallet_settings")
+}
+
+// Records when Super Admin settles/withdraws earned UniGo platform revenue
+// (fees + net penalties) out to the company bank or MFS account.
+model PlatformRevenueSettlement {
+  id          String           @id @default(uuid(7)) @db.Char(36)
+  amount      Decimal          @db.Decimal(10, 2)
+  method      SettlementMethod
+  destination String           @db.VarChar(120)
+  reference   String?          @db.VarChar(80)
+  note        String?          @db.VarChar(255)
+  settledById String           @map("settled_by_id") @db.Char(36)
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  settledBy User @relation("PlatformSettlementAdmin", fields: [settledById], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
+  @@map("platform_revenue_settlements")
 }

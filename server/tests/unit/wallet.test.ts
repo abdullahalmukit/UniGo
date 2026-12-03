@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   buildWalletPreview,
+  computeRevenueSummary,
   computeSectorFee,
   DEFAULT_WALLET_SETTINGS,
   DEMO_WALLET_STEP,
+  getDhakaDayBounds,
+  getDhakaMonthBounds,
 } from "../../src/modules/wallet/wallet.rules.js";
-import { demoAdjustSchema, topupRequestSchema } from "../../src/modules/wallet/wallet.validation.js";
+import {
+  adminAdjustUserWalletSchema,
+  adminCreateSettlementSchema,
+  demoAdjustSchema,
+  topupRequestSchema,
+  walletTxQuerySchema,
+} from "../../src/modules/wallet/wallet.validation.js";
 
 describe("wallet rules across all 4 sectors", () => {
   it("uses 50 BDT as default minimum balance and 20 BDT demo step", () => {
@@ -96,5 +105,73 @@ describe("wallet validation", () => {
         trxId: "TXN998877",
       }).success,
     ).toBe(false);
+  });
+
+  it("computes earned revenue and available withdrawal without touching user balances", () => {
+    const summary = computeRevenueSummary({
+      feeRevenue: 245.5,
+      penaltyGross: 40,
+      compensationPaid: 20,
+      withdrawnTotal: 100,
+    });
+    expect(summary.totalFeeRevenue).toBe(245.5);
+    expect(summary.netPenaltyRevenue).toBe(20);
+    expect(summary.totalUniGoIncome).toBe(265.5);
+    expect(summary.totalWithdrawn).toBe(100);
+    expect(summary.availableToWithdraw).toBe(165.5);
+
+    const overWithdrawn = computeRevenueSummary({
+      feeRevenue: 50,
+      penaltyGross: 10,
+      compensationPaid: 20,
+      withdrawnTotal: 80,
+    });
+    expect(overWithdrawn.netPenaltyRevenue).toBe(0);
+    expect(overWithdrawn.availableToWithdraw).toBe(0);
+  });
+
+  it("validates admin revenue settlement and manual wallet adjustment inputs", () => {
+    expect(
+      adminCreateSettlementSchema.safeParse({
+        amount: 150,
+        method: "BKASH",
+        destination: "01711111111",
+        reference: "TRX1234",
+        note: "Weekly settlement",
+      }).success,
+    ).toBe(true);
+    expect(
+      adminCreateSettlementSchema.safeParse({
+        amount: 0,
+        method: "BANK",
+        destination: "12345",
+      }).success,
+    ).toBe(false);
+    expect(
+      adminCreateSettlementSchema.safeParse({
+        amount: 100,
+        method: "CASH",
+        destination: "12345",
+      }).success,
+    ).toBe(false);
+
+    expect(adminAdjustUserWalletSchema.safeParse({ amount: 50, note: "Dispute refund" }).success).toBe(true);
+    expect(adminAdjustUserWalletSchema.safeParse({ amount: -20, note: "Correction" }).success).toBe(true);
+    expect(adminAdjustUserWalletSchema.safeParse({ amount: 0, note: "No change" }).success).toBe(false);
+  });
+
+  it("validates paginated transaction filters and Dhaka date/month bounds", () => {
+    expect(walletTxQuerySchema.safeParse({ page: 2, pageSize: 10, month: "2026-12", type: "PLATFORM_FEE" }).success).toBe(true);
+    expect(walletTxQuerySchema.safeParse({ date: "2026-12-04", sector: "RIDE" }).success).toBe(true);
+    expect(walletTxQuerySchema.safeParse({ date: "04-12-2026" }).success).toBe(false);
+    expect(walletTxQuerySchema.safeParse({ month: "2026/12" }).success).toBe(false);
+
+    const day = getDhakaDayBounds("2026-12-04");
+    expect(day.end.getTime() - day.start.getTime()).toBe(24 * 60 * 60 * 1000);
+    expect(day.start.toISOString()).toBe("2026-12-03T18:00:00.000Z");
+
+    const month = getDhakaMonthBounds("2026-12");
+    expect(month.start.toISOString()).toBe("2026-11-30T18:00:00.000Z");
+    expect(month.end.toISOString()).toBe("2026-12-31T18:00:00.000Z");
   });
 });

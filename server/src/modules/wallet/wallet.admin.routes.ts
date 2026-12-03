@@ -5,7 +5,9 @@ import { parseInput, validateBody } from "../../middleware/validate.js";
 import {
   adminAdjustUserWallet,
   adminApproveTopup,
+  adminCreateSettlement,
   adminListTopups,
+  adminListWalletTransactions,
   adminRejectTopup,
   adminUpdateWalletSettings,
   adminWalletOverview,
@@ -13,9 +15,11 @@ import {
 } from "./wallet.service.js";
 import {
   adminAdjustUserWalletSchema,
+  adminCreateSettlementSchema,
   adminRejectTopupSchema,
   adminTopupListQuery,
   adminUpdateSettingsSchema,
+  walletTxQuerySchema,
 } from "./wallet.validation.js";
 
 export const adminWalletRouter = Router();
@@ -24,6 +28,11 @@ const superAdminOnly = requireRole("SUPER_ADMIN");
 
 adminWalletRouter.get("/overview", async (_req, res) => {
   res.json(await adminWalletOverview());
+});
+
+adminWalletRouter.get("/transactions", async (req, res) => {
+  const query = parseInput(walletTxQuerySchema, req.query);
+  res.json(await adminListWalletTransactions(query));
 });
 
 adminWalletRouter.get("/topups", async (req, res) => {
@@ -57,4 +66,9 @@ adminWalletRouter.post("/users/:userId/adjust", superAdminOnly, validateBody(adm
     req.ip,
   );
   res.json({ wallet });
+});
+
+adminWalletRouter.post("/settlements", superAdminOnly, validateBody(adminCreateSettlementSchema), async (req, res) => {
+  const settlement = await adminCreateSettlement(authUser(req).id, req.body, req.ip);
+  res.status(201).json({ settlement });
 });

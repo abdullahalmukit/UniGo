@@ -49,3 +49,23 @@ export const adminAdjustUserWalletSchema = z.object({
   amount: z.coerce.number().refine((v) => v !== 0 && Math.abs(v) <= 10000, "Amount must be non-zero and within ৳10,000"),
   note: z.string().trim().min(3, "Give a reason").max(255),
 });
+
+export const adminCreateSettlementSchema = z.object({
+  amount: z.coerce.number().positive("Amount must be greater than ৳0").max(1_000_000, "Amount must be within ৳10,00,000"),
+  method: z.enum(["BANK", "BKASH", "NAGAD"]),
+  destination: z.string().trim().min(4, "Enter bank account or MFS number").max(120),
+  reference: z.string().trim().max(80).optional().or(z.literal("")),
+  note: z.string().trim().max(255).optional().or(z.literal("")),
+});
+
+export const walletTxQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(5).max(50).default(10),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional().or(z.literal("")),
+  month: z.string().regex(/^\d{4}-\d{2}$/, "Use YYYY-MM").optional().or(z.literal("")),
+  type: z
+    .enum(["TOPUP", "DEMO_ADD", "DEMO_SUBTRACT", "PLATFORM_FEE", "PENALTY", "COMPENSATION", "ADMIN_ADJUST"])
+    .optional()
+    .or(z.literal("")),
+  sector: z.enum(["RIDE", "CARPOOL", "FOOD", "SERVICE"]).optional().or(z.literal("")),
+});
