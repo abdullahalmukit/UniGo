@@ -1,13 +1,14 @@
 import { rules } from "../../config/rules.js";
 import { prisma } from "../../lib/prisma.js";
+import { AppError } from "../../utils/app-error.js";
 import { recordAudit } from "../admin/audit-log.js";
 import { drivingRoute, resetGeoForTests } from "../geo/geo.service.js";
 
-// Suggested fare (proposal 8.2): driving distance (Barikoi, or OSRM without a
-// Barikoi key) x the admin's rate per km. A recommendation only: the user sets
-// the amount. For a passenger request it is the total; for a ride offer the
-// fare per seat. When the route server does not answer, or no rate is set,
-// there is no suggestion and the forms still work.
+// Automatic fare calculation: driving distance (Barikoi, or OSRM without a
+// Barikoi key) x the active rate per km (admin-configured, falling back to
+// rules.ride.defaultRatePerKm when none has been set yet). For a passenger
+// request it is the total; for a ride offer the fare per seat. If route
+// calculation fails, ride submission is prevented.
 
 export type Point = { lat: number; lng: number };
 
@@ -42,11 +43,27 @@ export function suggestedAmount(distanceKm: number, ratePerKm: number) {
 }
 
 export async function estimateFare(from: Point, to: Point) {
-  const [distanceKm, ratePerKm] = await Promise.all([routeDistanceKm(from, to), currentRatePerKm()]);
+  const [distanceKm, configuredRate] = await Promise.all([routeDistanceKm(from, to), currentRatePerKm()]);
+  const ratePerKm = configuredRate ?? rules.ride.defaultRatePerKm;
   return {
     distanceKm,
     ratePerKm,
-    suggested: distanceKm !== null && ratePerKm !== null ? suggestedAmount(distanceKm, ratePerKm) : null,
+    suggested: distanceKm !== null ? suggestedAmount(distanceKm, ratePerKm) : null,
+  };
+}
+
+// Authoritative server-side fare calculation for ride creation and updates.
+// Fails with ROUTE_UNAVAILABLE when the route service cannot compute a distance.
+export async function calculateRideFare(from: Point, to: Point, now = new Date()) {
+  const [distanceKm, configuredRate] = await Promise.all([routeDistanceKm(from, to), currentRatePerKm(now)]);
+  if (distanceKm === null) {
+    throw new AppError(503, "ROUTE_UNAVAILABLE", "Could not calculate the driving route between pickup and destination. Please try again.");
+  }
+  const ratePerKm = configuredRate ?? rules.ride.defaultRatePerKm;
+  return {
+    distanceKm,
+    ratePerKm,
+    amount: suggestedAmount(distanceKm, ratePerKm),
   };
 }
 
@@ -56,6 +73,7 @@ export async function listFareSettings() {
   const rows = await prisma.fareSetting.findMany({ orderBy: [{ effectiveFrom: "desc" }, { id: "desc" }], take: 50 });
   return {
     current: await currentRatePerKm(),
+    defaultRate: rules.ride.defaultRatePerKm,
     history: rows.map((row) => ({ id: row.id, ratePerKm: Number(row.ratePerKm), effectiveFrom: row.effectiveFrom })),
     limits: rules.ride.ratePerKm,
   };

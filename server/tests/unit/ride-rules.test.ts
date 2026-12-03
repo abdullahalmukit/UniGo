@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createSpacedQueue, createTtlCache } from "../../src/lib/ttl-cache.js";
 import { boundingBox, distanceKm } from "../../src/modules/geo/distance.js";
 import { suggestedAmount } from "../../src/modules/ride/fare.service.js";
+import { offerEditSchema, offerSchema, requestEditSchema, requestSchema } from "../../src/modules/ride/ride.validation.js";
 
 describe("distance for the radius search (B3a Q6)", () => {
   const campus = { lat: 23.8103, lng: 90.4125 };
@@ -63,5 +64,74 @@ describe("cache and spaced queue", () => {
     ]);
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
     expect(at).toEqual([0, 1000, 2000]);
+  });
+});
+
+describe("ride validation schemas (map-only & no manual fare)", () => {
+  const campus = { address: "Campus Gate", lat: 23.8103, lng: 90.4125 };
+  const farmgate = { address: "Farmgate", lat: 23.7576, lng: 90.3899 };
+  const futureTime = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  const uuid = "11111111-1111-4111-8111-111111111111";
+
+  it("strips any client-submitted fare from request and offer payloads", () => {
+    const reqParsed = requestSchema.parse({
+      pickup: campus,
+      destination: farmgate,
+      startTime: futureTime,
+      passengerCount: 2,
+      subAreaId: uuid,
+      offeredAmount: 999,
+    });
+    expect("offeredAmount" in reqParsed).toBe(false);
+
+    const offerParsed = offerSchema.parse({
+      pickup: campus,
+      destination: farmgate,
+      departureTime: futureTime,
+      vehicleId: uuid,
+      seats: 2,
+      farePerSeat: 500,
+    });
+    expect("farePerSeat" in offerParsed).toBe(false);
+
+    const reqEditParsed = requestEditSchema.parse({ passengerCount: 1, offeredAmount: 1 });
+    expect("offeredAmount" in reqEditParsed).toBe(false);
+
+    const offerEditParsed = offerEditSchema.parse({ seats: 3, farePerSeat: 1 });
+    expect("farePerSeat" in offerEditParsed).toBe(false);
+  });
+
+  it("rejects null-island (0,0), non-finite coordinates, missing addresses, and identical pickup/destination", () => {
+    expect(
+      requestSchema.safeParse({
+        pickup: { address: "Zero", lat: 0, lng: 0 },
+        destination: farmgate,
+        startTime: futureTime,
+        subAreaId: uuid,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      offerSchema.safeParse({
+        pickup: campus,
+        destination: { address: "Same", lat: 23.8103, lng: 90.4125 },
+        departureTime: futureTime,
+        vehicleId: uuid,
+        seats: 1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      requestEditSchema.safeParse({
+        pickup: campus,
+        destination: { address: "Same", lat: 23.8103, lng: 90.4125 },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      offerEditSchema.safeParse({
+        pickup: { address: "Campus", lat: Number.NaN, lng: 90.4 },
+      }).success,
+    ).toBe(false);
   });
 });

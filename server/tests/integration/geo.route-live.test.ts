@@ -104,7 +104,7 @@ describe("live location over the socket", () => {
     new Promise<Record<string, unknown>>((resolve) => socket.emit(event, payload, resolve));
   const next = <T,>(socket: Socket, event: string) => new Promise<T>((resolve) => socket.once(event, resolve));
 
-  it("relays a participant's position to the other participant only, and tells them when sharing stops", async () => {
+  it("allows only the Rider in IN_PROGRESS to share GPS with the Passenger, and blocks ACCEPTED, Passengers, outsiders, completed, cancelled, and non-rides", async () => {
     const { creator, accepter, activity } = await acceptedWithChat("RIDE_REQUEST");
     const outsider = await verifiedUser();
     const [rider, passenger, stranger] = await Promise.all([
@@ -114,6 +114,16 @@ describe("live location over the socket", () => {
     ]);
     const strangerSaw: unknown[] = [];
     stranger.onAny((event) => strangerSaw.push(event));
+
+    // Before ride start (ACCEPTED): neither Rider nor Passenger can share live location.
+    const beforeStart = await emit(rider, "location:share", { activityId: activity.id, lat: 23.75, lng: 90.38 });
+    expect((beforeStart.error as { code: string }).code).toBe("LIVE_LOCATION_NOT_AVAILABLE");
+
+    // Once Rider starts the ride (IN_PROGRESS): Rider can share and Passenger receives it; Passenger cannot share.
+    await prisma.activity.update({ where: { id: activity.id }, data: { status: "IN_PROGRESS", startedAt: new Date() } });
+
+    const passengerShare = await emit(passenger, "location:share", { activityId: activity.id, lat: 23.75, lng: 90.38 });
+    expect((passengerShare.error as { code: string }).code).toBe("ACTION_NOT_ALLOWED");
 
     const arrived = next<Record<string, unknown>>(passenger, "location:update");
     expect(await emit(rider, "location:share", { activityId: activity.id, lat: 23.75, lng: 90.38, accuracy: 12 })).toEqual({ ok: true });
@@ -132,15 +142,21 @@ describe("live location over the socket", () => {
     expect(strangerSaw).toEqual([]);
   });
 
-  it("is refused once the ride is finished, and for activities that are not rides", async () => {
+  it("is refused once the ride is completed or cancelled, and for activities that are not rides", async () => {
     const ride = await acceptedWithChat("RIDE_REQUEST");
     await prisma.activity.update({ where: { id: ride.activity.id }, data: { status: "COMPLETED" } });
+    const cancelled = await acceptedWithChat("RIDE_REQUEST");
+    await prisma.activity.update({ where: { id: cancelled.activity.id }, data: { status: "CANCELLED" } });
     const food = await acceptedWithChat("FOOD");
+    await prisma.activity.update({ where: { id: food.activity.id }, data: { status: "IN_PROGRESS" } });
     const rideSocket = await connected(ride.accepter.accessToken);
+    const cancelledSocket = await connected(cancelled.accepter.accessToken);
     const foodSocket = await connected(food.accepter.accessToken);
 
     const finished = await emit(rideSocket, "location:share", { activityId: ride.activity.id, lat: 23.75, lng: 90.38 });
     expect((finished.error as { code: string }).code).toBe("LIVE_LOCATION_NOT_AVAILABLE");
+    const aborted = await emit(cancelledSocket, "location:share", { activityId: cancelled.activity.id, lat: 23.75, lng: 90.38 });
+    expect((aborted.error as { code: string }).code).toBe("LIVE_LOCATION_NOT_AVAILABLE");
     const notRide = await emit(foodSocket, "location:share", { activityId: food.activity.id, lat: 23.75, lng: 90.38 });
     expect((notRide.error as { code: string }).code).toBe("LIVE_LOCATION_NOT_AVAILABLE");
   });

@@ -4,11 +4,10 @@ import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/app-error.js";
 import { isBlockedBetween } from "../users/blocks.service.js";
 
-// Live location during a ride. A participant turns sharing on for one
-// activity; each position goes over the socket to the other participant's
-// tabs only. Nothing is stored, logged or sent to anyone else. Allowed while
-// the ride is ACCEPTED (on the way to the pickup) or IN_PROGRESS, between the
-// two participants, when neither has blocked the other.
+// Live location during an active ride. Only the Rider shares GPS while the
+// ride is IN_PROGRESS; each position goes over the socket to the authorized
+// Passenger only. Nothing is stored or sent to anyone else. Never allowed
+// before the ride starts, after completion/cancellation, or across blocks.
 
 export const locationSchema = z.object({
   activityId: z.string().trim().min(1).max(64),
@@ -22,7 +21,8 @@ export const stopSchema = z.object({ activityId: z.string().trim().min(1).max(64
 
 export type LocationUpdate = z.infer<typeof locationSchema> & { userId: string; at: string };
 
-// The other participant, when the user may share their location on this activity.
+// Returns the authorized Passenger peer id when the authenticated user is the
+// Rider of an active (IN_PROGRESS) ride, and neither user has blocked the other.
 export async function liveLocationPeer(userId: string, activityId: string): Promise<string> {
   const activity = await prisma.activity.findFirst({
     where: { id: activityId, deletedAt: null },
@@ -33,7 +33,12 @@ export async function liveLocationPeer(userId: string, activityId: string): Prom
   const typeAllowed = (rules.liveLocation.types as readonly string[]).includes(activity.type);
   const statusAllowed = (rules.liveLocation.statuses as readonly string[]).includes(activity.status);
   if (!typeAllowed || !statusAllowed) {
-    throw new AppError(409, "LIVE_LOCATION_NOT_AVAILABLE", "Live location is only for an accepted or started ride");
+    throw new AppError(409, "LIVE_LOCATION_NOT_AVAILABLE", "Live location is only available while a ride is active");
+  }
+  // Only the Rider may share live GPS: ACCEPTER on RIDE_REQUEST, CREATOR on RIDE_BOOKING.
+  const isRider = activity.type === "RIDE_REQUEST" ? activity.accepterId === userId : activity.creatorId === userId;
+  if (!isRider) {
+    throw new AppError(403, "ACTION_NOT_ALLOWED", "Only the rider shares live location during an active ride");
   }
   const peer = activity.creatorId === userId ? activity.accepterId : activity.creatorId;
   if (await isBlockedBetween(prisma, userId, peer)) throw new AppError(409, "NOT_AVAILABLE", "Not available");

@@ -13,6 +13,7 @@ export type TimerSubject = {
   status: ActivityStatus;
   subStatus: ActivitySubStatus | null;
   startTime: Date;
+  startedAt?: Date | null;
   completionRequestedAt: Date | null;
   // B2c reminders: a service request without a time (false) gets none
   blocksTime?: boolean;
@@ -60,6 +61,16 @@ export function timerJobsFor(activity: TimerSubject, now = new Date()): TimerJob
   if (activity.status === "IN_PROGRESS" && activity.subStatus === "COMPLETION_REQUESTED" && activity.completionRequestedAt) {
     jobs.push(
       job("activity-auto-complete", activity.id, new Date(activity.completionRequestedAt.getTime() + rules.activity.autoCompleteAfter)),
+    );
+  }
+  if (
+    activity.status === "IN_PROGRESS" &&
+    activity.subStatus === "RIDE_CONFIRMED" &&
+    (activity.type === "RIDE_REQUEST" || activity.type === "RIDE_BOOKING") &&
+    activity.startedAt
+  ) {
+    jobs.push(
+      job("activity-auto-complete", activity.id, new Date(activity.startedAt.getTime() + rules.ride.autoCompleteAfterStart)),
     );
   }
   // B3b-2: publish the blind reviews when the review window ends

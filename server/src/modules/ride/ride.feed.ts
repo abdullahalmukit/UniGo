@@ -234,12 +234,21 @@ type Extras = {
   reviews: { reviewerId: string }[];
 };
 
-export function extras(row: Extras, userId: string, now: Date) {
+export function extras(row: Extras, userId: string, now: Date, options: { requireStarted?: boolean } = {}) {
   const p = row.paymentRecord;
   const reviewed = row.reviews.some((r) => r.reviewerId === userId);
   const open = row.status === "COMPLETED" && row.completedAt !== null && now.getTime() < row.completedAt.getTime() + rules.reviews.window;
+  const hideUnstartedPayment =
+    options.requireStarted &&
+    p?.status !== "PAID" &&
+    row.status !== "IN_PROGRESS" &&
+    row.status !== "COMPLETED" &&
+    row.status !== "DISPUTED";
   return {
-    payment: p ? { amount: Number(p.amount), method: p.method, status: p.status, payee: p.payeeId === userId ? ("ME" as const) : ("OTHER" as const) } : null,
+    payment:
+      p && !hideUnstartedPayment
+        ? { amount: Number(p.amount), method: p.method, status: p.status, payee: p.payeeId === userId ? ("ME" as const) : ("OTHER" as const) }
+        : null,
     review: reviewed ? ("REVIEWED" as const) : open ? ("CAN_REVIEW" as const) : null,
   };
 }
@@ -270,7 +279,7 @@ async function activityItems(userId: string, requests: RequestRow[], bookings: B
         otherPerson: other ? await miniProfile(other) : null,
         phone: phones[i] ?? null,
         chatId: row.chat?.id ?? null,
-        ...extras(row, userId, now),
+        ...extras(row, userId, now, { requireStarted: true }),
         bookings: [],
         activeBookings: 0,
         food: null,
@@ -296,7 +305,7 @@ async function activityItems(userId: string, requests: RequestRow[], bookings: B
         otherPerson: await miniProfile(row.creator),
         phone: phones[requests.length + i] ?? null,
         chatId: row.chat?.id ?? null,
-        ...extras(row, userId, now),
+        ...extras(row, userId, now, { requireStarted: true }),
         bookings: [],
         activeBookings: 0,
         food: null,

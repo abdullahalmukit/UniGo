@@ -4,12 +4,12 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { TimeSelect } from "../../components/DateTimeInput";
 import formStyles from "../../components/form.module.css";
 import { FormAlert, SubmitButton, TextField } from "../../components/form";
+import { RouteMapPicker } from "../../components/RouteMapPicker";
 import { useToast } from "../../components/toast";
 import { formErrors, type FormErrors } from "../../lib/errors";
 import { SkeletonList, SubPageHeader } from "../account/SubPage";
 import type { Place } from "../ride/ride-api";
 import { useRiderStatus } from "../ride/ride-hooks";
-import { PlaceField } from "../ride/Pickers";
 import styles from "../ride/ride.module.css";
 import {
   addSeats,
@@ -146,8 +146,16 @@ function CarpoolForm({ existing }: { existing: CarpoolPostDetail | null }) {
           <DaysPicker value={days} onChange={setDays} error={errors.fields.daysOfWeek} />
           <TimeSelect label={t("carpool.form.time")} value={time} onChange={setTime} />
           {errors.fields.departureMinute && <p className={formStyles.error}>{errors.fields.departureMinute}</p>}
-          <PlaceField label={t("ride.pickup")} value={pickup} onChange={setPickup} error={errors.fields.pickup} />
-          <PlaceField label={t("ride.destination")} value={destination} onChange={setDestination} error={errors.fields.destination} />
+          <RouteMapPicker
+            pickup={pickup}
+            destination={destination}
+            onChange={(next) => {
+              setPickup(next.pickup);
+              setDestination(next.destination);
+            }}
+            pickupError={errors.fields.pickup}
+            destinationError={errors.fields.destination}
+          />
           <label className={formStyles.field}>
             <span className={formStyles.label}>{t("ride.form.vehicle")}</span>
             <select className={styles.select} value={vehicleId} onChange={(event) => setVehicleId(event.target.value)}>

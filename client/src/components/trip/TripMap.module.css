@@ -48,11 +48,45 @@
   gap: var(--space-2);
 }
 
-.live button {
+.live button,
+.liveActions a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  text-decoration: none;
+}
+
+.liveActions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.progressBox {
+  display: grid;
+  gap: 6px;
+}
+
+.progressHeader {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+}
+
+.progressTrack {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-muted);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  transition: width 350ms var(--transition-smooth);
 }
 
 .eta {

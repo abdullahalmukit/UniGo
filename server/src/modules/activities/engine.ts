@@ -37,6 +37,7 @@ export const engineActivitySelect = {
   accepterId: true,
   completionRequestedById: true,
   completionRequestedAt: true,
+  startedAt: true,
   // B3b-2: the review window and the 7-day publish job start here
   completedAt: true,
   startTime: true,
@@ -99,9 +100,26 @@ export async function applyTransition(
     throw new AppError(409, "SESSION_TOO_EARLY", "You can mark this ride completed from 30 minutes before its time");
   }
 
-  const reason = options.reason?.trim() || undefined;
+  // Ending a ride normally requires verified PAID payment first.
+  if (action === "END_RIDE" && (activity.type === "RIDE_REQUEST" || activity.type === "RIDE_BOOKING")) {
+    const payment = await tx.paymentRecord.findUnique({ where: { activityId: activity.id }, select: { status: true } });
+    if (!payment || payment.status !== "PAID") {
+      throw new AppError(409, "PAYMENT_REQUIRED", "Complete and confirm payment before ending the ride");
+    }
+  }
+
+  let reason = options.reason?.trim() || undefined;
   if (rule.reasonRequired && !reason) {
     throw new AppError(400, "REASON_REQUIRED", "Give a reason", { fields: { reason: ["Give a reason"] } });
+  }
+  if (!reason && action === "AUTO_COMPLETE" && (activity.type === "RIDE_REQUEST" || activity.type === "RIDE_BOOKING")) {
+    const payment = await tx.paymentRecord.findUnique({ where: { activityId: activity.id }, select: { status: true, method: true } });
+    if (payment) {
+      reason =
+        payment.status === "PAID"
+          ? "Auto-completed after timeout; payment verified PAID"
+          : `Auto-completed after timeout; payment remains UNPAID${payment.method ? ` (${payment.method}, unverified)` : ""}`;
+    }
   }
 
   const status = rule.to.status;
@@ -176,6 +194,7 @@ export async function applyTransition(
     ...activity,
     status,
     subStatus,
+    ...(data.startedAt instanceof Date && { startedAt: now }),
     ...(data.completionRequestedAt instanceof Date && { completionRequestedAt: now, completionRequestedById: actorId }),
     ...(action === "DELETE" && { deletedAt: now }),
     ...(status === "COMPLETED" && { completedAt: now }),

@@ -21,8 +21,8 @@ import {
   stopOfferBookings,
   updateRideOffer,
   updateRideRequest,
-  upgradeRideRequest,
 } from "./ride.service.js";
+import { AppError } from "../../utils/app-error.js";
 import {
   acceptSchema,
   bookSchema,
@@ -33,7 +33,6 @@ import {
   offerSchema,
   requestEditSchema,
   requestSchema,
-  upgradeSchema,
   type OfferEditInput,
   type OfferInput,
   type RequestEditInput,
@@ -80,8 +79,8 @@ rideRouter.patch("/requests/:id", requireCanAct, validateBody(requestEditSchema)
   res.json(await fillPersonStats({ request: await updateRideRequest(me(req), id(req.params.id), req.body as RequestEditInput) }));
 });
 
-rideRouter.post("/requests/:id/upgrade", requireCanAct, validateBody(upgradeSchema), async (req, res) => {
-  res.json(await fillPersonStats({ request: await upgradeRideRequest(me(req), id(req.params.id), (req.body as z.infer<typeof upgradeSchema>).offeredAmount) }));
+rideRouter.post("/requests/:id/upgrade", requireCanAct, (_req, _res) => {
+  throw new AppError(403, "FARE_NOT_EDITABLE", "Fares are calculated automatically and cannot be edited or negotiated");
 });
 
 rideRouter.post("/requests/:id/accept", requireCanAct, validateBody(acceptSchema), async (req, res) => {

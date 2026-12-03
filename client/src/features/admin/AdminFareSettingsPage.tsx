@@ -37,7 +37,13 @@ export function AdminFareSettingsPage() {
           {(data) => (
             <>
               <Section title={t("admin.fares.current")}>
-                <p>{data.current === null ? t("admin.fares.none") : t("admin.fares.rate", { rate: data.current })}</p>
+                <p>
+                  {data.current === null
+                    ? data.defaultRate !== undefined
+                      ? t("admin.fares.defaultRate", { rate: data.defaultRate })
+                      : t("admin.fares.none")
+                    : t("admin.fares.rate", { rate: data.current })}
+                </p>
                 <form className={styles.row} onSubmit={(event) => void save(event)} noValidate>
                   <TextField
                     label={t("admin.fares.newRate")}

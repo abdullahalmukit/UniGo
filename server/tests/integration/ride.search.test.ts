@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { rules } from "../../src/config/rules.js";
 import { prisma } from "../../src/lib/prisma.js";
 import { setOutboundFetchForTests } from "../../src/lib/outbound.js";
 import { dhakaDateString, dhakaWallTime } from "../../src/utils/time.js";
@@ -10,26 +11,33 @@ const list = (token: string, query: Record<string, string | number> = {}) => api
 const kinds = (body: { items: { kind: string; id: string }[] }) => body.items.map((item) => item.kind);
 
 describe("the Ride page and Search a Ride", () => {
-  it("shows every open request and offer by default, nearest time first, and marks your own", async () => {
-    const area = await subArea();
-    const viewer = await verifiedUser();
-    const passenger = await verifiedUser();
-    const rider = await activeRider();
-    await postRequest(passenger.accessToken, requestBody(area.id, { startTime: fromNow(5 * HOUR).toISOString() }));
-    await postOffer(rider.accessToken, offerBody(rider.vehicle.id, { departureTime: fromNow(2 * HOUR).toISOString() }));
-    await postRequest(viewer.accessToken, requestBody(area.id, { startTime: fromNow(8 * HOUR).toISOString() }));
+  beforeEach(() => fakeOsrm(5230));
 
-    const all = await list(viewer.accessToken);
-    expect(all.status).toBe(200);
-    expect(kinds(all.body)).toEqual(["OFFER", "REQUEST", "REQUEST"]);
-    expect(all.body.items.map((item: { mine: boolean }) => item.mine)).toEqual([false, false, true]);
-    expect(kinds((await list(viewer.accessToken, { type: "offers" })).body)).toEqual(["OFFER"]);
-    expect(kinds((await list(viewer.accessToken, { type: "requests" })).body)).toEqual(["REQUEST", "REQUEST"]);
+  it("enforces role-based visibility: Riders see only Passenger requests; Passengers see only Rider offers", async () => {
+    const area = await subArea();
+    const viewer = await activeRider();
+    const passenger = await verifiedUser();
+    const otherRider = await activeRider();
+    await postRequest(passenger.accessToken, requestBody(area.id, { startTime: fromNow(5 * HOUR).toISOString() }));
+    await postOffer(otherRider.accessToken, offerBody(otherRider.vehicle.id, { departureTime: fromNow(2 * HOUR).toISOString() }));
+
+    // Rider Mode ON -> sees only Passenger requests
+    const asRider = await list(viewer.accessToken);
+    expect(asRider.status).toBe(200);
+    expect(asRider.body.mode).toBe("RIDER");
+    expect(kinds(asRider.body)).toEqual(["REQUEST"]);
+
+    // Rider Mode OFF -> sees only Rider offers
+    await prisma.user.update({ where: { id: viewer.id }, data: { riderActive: false } });
+    const asPassenger = await list(viewer.accessToken);
+    expect(asPassenger.status).toBe(200);
+    expect(asPassenger.body.mode).toBe("PASSENGER");
+    expect(kinds(asPassenger.body)).toEqual(["OFFER"]);
   });
 
   it("filters by pickup and destination within the chosen radius (Q6)", async () => {
     const area = await subArea();
-    const viewer = await verifiedUser();
+    const viewer = await activeRider();
     const passenger = await verifiedUser();
     await postRequest(passenger.accessToken, requestBody(area.id));
     // Campus gate is at 23.8103, 90.4125; this point is about 1.5 km away
@@ -43,7 +51,7 @@ describe("the Ride page and Search a Ride", () => {
 
   it("filters by the Asia/Dhaka day, the time range and the sub-area (B3a addition 5)", async () => {
     const [areaA, areaB] = await Promise.all([subArea(), subArea()]);
-    const viewer = await verifiedUser();
+    const viewer = await activeRider();
     const passenger = await verifiedUser();
     // 01:30 Dhaka tomorrow is 19:30 UTC today: a UTC day filter would put it on the wrong day.
     const tomorrow = dhakaDateString(new Date(Date.now() + 24 * HOUR));
@@ -88,10 +96,14 @@ describe("suggested fare (proposal 8.2)", () => {
   const estimate = (token: string) =>
     api().get("/api/rides/fare-estimate").query({ fromLat: 23.8103, fromLng: 90.4125, toLat: 23.7576, toLng: 90.3899 }).set(bearer(token));
 
-  it("is the route distance times the admin rate, and nothing when either is missing", async () => {
+  it("is the route distance times the active rate (or defaultRatePerKm), and null suggested when route fails", async () => {
     const user = await verifiedUser();
     fakeOsrm(7480);
-    expect((await estimate(user.accessToken)).body).toEqual({ distanceKm: 7.48, ratePerKm: null, suggested: null });
+    expect((await estimate(user.accessToken)).body).toEqual({
+      distanceKm: 7.48,
+      ratePerKm: rules.ride.defaultRatePerKm,
+      suggested: Math.round(7.48 * rules.ride.defaultRatePerKm),
+    });
     await prisma.fareSetting.create({ data: { ratePerKm: 12.5 } });
     expect((await estimate(user.accessToken)).body).toEqual({ distanceKm: 7.48, ratePerKm: 12.5, suggested: 94 });
 
@@ -104,7 +116,7 @@ describe("suggested fare (proposal 8.2)", () => {
   it("is limited per user, since the route server is a public one", async () => {
     const user = await verifiedUser();
     fakeOsrm(1000);
-    for (let i = 0; i < 20; i += 1) expect((await estimate(user.accessToken)).status).toBe(200);
+    for (let i = 0; i < rules.ride.fareEstimate.perUser.max; i += 1) expect((await estimate(user.accessToken)).status).toBe(200);
     expect((await estimate(user.accessToken)).body.error.code).toBe("RATE_LIMITED");
   });
 });

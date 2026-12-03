@@ -38,13 +38,25 @@ export async function runNotMarkedJob(activityId: string, now = new Date()) {
   return outcome !== null;
 }
 
-// No answer 24 hours after a completion request (5.3). A dispute moved it to
-// DISPUTED, so it no longer applies.
+// Auto-completes either:
+// 1. Any two-step activity 24 hours after completion was requested, OR
+// 2. An in-progress ride when the Rider did not manually end it within autoCompleteAfterStart.
+// Disputed activities are untouched; pending payments are NEVER falsely marked PAID.
 export async function runAutoCompleteJob(activityId: string, now = new Date()) {
   const outcome = await transitionActivity(activityId, "AUTO_COMPLETE", SYSTEM, {
     now,
     quiet: true,
-    where: { completionRequestedAt: { lte: ago(now, rules.activity.autoCompleteAfter) } },
+    where: {
+      OR: [
+        { subStatus: "COMPLETION_REQUESTED", completionRequestedAt: { lte: ago(now, rules.activity.autoCompleteAfter) } },
+        {
+          type: { in: ["RIDE_REQUEST", "RIDE_BOOKING"] },
+          status: "IN_PROGRESS",
+          subStatus: "RIDE_CONFIRMED",
+          startedAt: { lte: ago(now, rules.ride.autoCompleteAfterStart) },
+        },
+      ],
+    },
   });
   return outcome !== null;
 }
@@ -90,9 +102,15 @@ export async function runActivitySweep(now = new Date()) {
   const toComplete = await prisma.activity.findMany({
     where: {
       status: "IN_PROGRESS",
-      subStatus: "COMPLETION_REQUESTED",
       deletedAt: null,
-      completionRequestedAt: { lte: ago(now, rules.activity.autoCompleteAfter) },
+      OR: [
+        { subStatus: "COMPLETION_REQUESTED", completionRequestedAt: { lte: ago(now, rules.activity.autoCompleteAfter) } },
+        {
+          type: { in: ["RIDE_REQUEST", "RIDE_BOOKING"] },
+          subStatus: "RIDE_CONFIRMED",
+          startedAt: { lte: ago(now, rules.ride.autoCompleteAfterStart) },
+        },
+      ],
     },
     select: { id: true },
     take,

@@ -86,10 +86,10 @@ export function FormAlert({ tone = "error", children }: { tone?: "error" | "succ
 }
 
 // Sticks to the bottom of the screen on phones (CLAUDE.md UI rule).
-export function SubmitButton({ busy, children }: { busy?: boolean; children: ReactNode }) {
+export function SubmitButton({ busy, disabled, children }: { busy?: boolean; disabled?: boolean; children: ReactNode }) {
   return (
     <div className={styles.actions}>
-      <button type="submit" className={styles.submit} disabled={busy} aria-busy={busy || undefined}>
+      <button type="submit" className={styles.submit} disabled={busy || disabled} aria-busy={busy || undefined}>
         {children}
       </button>
     </div>

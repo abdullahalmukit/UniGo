@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { runCloseRideOfferJob } from "../../src/jobs/activity-timers.job.js";
 import { scheduledJobs } from "../../src/jobs/scheduler.js";
 import { prisma } from "../../src/lib/prisma.js";
@@ -6,7 +6,9 @@ import { applyAccountAction } from "../../src/modules/admin/moderation.service.j
 import { fromNow, HOUR, MINUTE, verifiedUser } from "./activity-helpers.js";
 import { api, bearer, registerUser } from "./helpers.js";
 import { channelsOf, settle } from "./notification-helpers.js";
-import { activeRider, addVehicle, book, offerBody, postOffer, postRequest, requestBody, subArea } from "./ride-helpers.js";
+import { activeRider, addVehicle, book, fakeOsrm, offerBody, postOffer, postRequest, requestBody, subArea } from "./ride-helpers.js";
+
+beforeEach(() => fakeOsrm(5230));
 
 async function openOffer(seats = 3, overrides: Record<string, unknown> = {}) {
   const rider = await activeRider();
@@ -33,9 +35,9 @@ describe("Offer a Ride", () => {
     await prisma.vehicle.update({ where: { id: pending.id }, data: { status: "PENDING" } });
     expect((await postOffer(rider.accessToken, offerBody(pending.id))).body.error.code).toBe("VEHICLE_NOT_USABLE");
 
-    const created = await postOffer(rider.accessToken, offerBody(bike.id, { seats: 1, subAreaId: (await subArea()).id }));
+    const created = await postOffer(rider.accessToken, offerBody(bike.id, { seats: 1, subAreaId: (await subArea()).id, farePerSeat: 999 }));
     expect(created.status).toBe(201);
-    expect(created.body.offer).toMatchObject({ status: "OPEN", totalSeats: 1, seatsAvailable: 1, farePerSeat: 80, mine: true, bookings: [] });
+    expect(created.body.offer).toMatchObject({ status: "OPEN", totalSeats: 1, seatsAvailable: 1, farePerSeat: 78, routeDistanceKm: 5.23, mine: true, bookings: [] });
     expect(created.body.offer.vehicle.registrationNumber).toContain("••");
     expect([...scheduledJobs.values()].some((job) => job.name === "ride-offer-close" && job.data.id === created.body.offer.id)).toBe(true);
   });
@@ -55,13 +57,13 @@ describe("booking seats (proposal 8.4)", () => {
     const passenger = await verifiedUser();
     const response = await book(passenger.accessToken, offer.id);
     expect(response.status).toBe(201);
-    expect(response.body.booking).toMatchObject({ status: "ACCEPTED", subStatus: "RIDE_CONFIRMED", seatsBooked: 1, amount: 80, role: "PASSENGER", chatId: expect.any(String) });
+    expect(response.body.booking).toMatchObject({ status: "ACCEPTED", subStatus: "RIDE_CONFIRMED", seatsBooked: 1, amount: 78, role: "PASSENGER", chatId: expect.any(String) });
     expect((await offerRow(offer.id)).seatsAvailable).toBe(2);
     await settle();
     expect(await channelsOf(rider.id, "SEAT_BOOKED")).toEqual(["EMAIL", "IN_APP", "PUSH"]);
 
     const companions = await book((await verifiedUser()).accessToken, offer.id, 2);
-    expect(companions.body.booking).toMatchObject({ seatsBooked: 2, amount: 160 });
+    expect(companions.body.booking).toMatchObject({ seatsBooked: 2, amount: 156 });
     expect(await offerRow(offer.id)).toMatchObject({ seatsAvailable: 0, status: "FULL" });
   });
 
@@ -71,14 +73,17 @@ describe("booking seats (proposal 8.4)", () => {
     const booking = (await book(passenger.accessToken, offer.id, 2)).body.booking;
     expect((await offerRow(offer.id)).status).toBe("FULL");
 
-    const fare = await api().patch(`/api/rides/offers/${offer.id}`).set(bearer(rider.accessToken)).send({ farePerSeat: 200 });
-    expect(fare.body.error).toMatchObject({ code: "OFFER_LOCKED", fields: ["farePerSeat"] });
+    const lockedTime = await api()
+      .patch(`/api/rides/offers/${offer.id}`)
+      .set(bearer(rider.accessToken))
+      .send({ departureTime: fromNow(5 * HOUR).toISOString() });
+    expect(lockedTime.body.error).toMatchObject({ code: "OFFER_LOCKED", fields: ["departureTime"] });
     const fewer = await api().patch(`/api/rides/offers/${offer.id}`).set(bearer(rider.accessToken)).send({ seats: 1 });
     expect(fewer.body.error.code).toBe("OFFER_LOCKED");
     const more = await api().patch(`/api/rides/offers/${offer.id}`).set(bearer(rider.accessToken)).send({ seats: 4 });
     expect(more.body.offer).toMatchObject({ totalSeats: 4, seatsAvailable: 2, status: "OPEN" });
     const stored = await prisma.rideBooking.findUniqueOrThrow({ where: { activityId: booking.activityId } });
-    expect(Number(stored.amount)).toBe(160);
+    expect(Number(stored.amount)).toBe(156);
   });
 
   it("refuses more seats than are left, a second booking by the same passenger, and the rider's own offer", async () => {
@@ -126,6 +131,8 @@ describe("booking seats (proposal 8.4)", () => {
 
     const otherRider = await activeRider();
     await postOffer(otherRider.accessToken, offerBody(otherRider.vehicle.id, { departureTime: offer.departureTime }));
+    expect((await book(otherRider.accessToken, offer.id)).body.error.code).toBe("RIDER_MODE_ACTIVE");
+    await prisma.user.update({ where: { id: otherRider.id }, data: { riderActive: false } });
     expect((await book(otherRider.accessToken, offer.id)).body.error.code).toBe("OWN_OFFER_CONFLICT");
 
     await prisma.user.update({ where: { id: rider.id }, data: { riderActive: false } });
@@ -159,7 +166,7 @@ describe("privacy on shared offers (B3a addition 2)", () => {
     // Another passenger's booking is not reachable either
     expect((await api().get(`/api/rides/bookings/${secondBooking.activityId}`).set(bearer(first.accessToken))).status).toBe(404);
     const own = await api().get(`/api/rides/bookings/${firstBooking.activityId}`).set(bearer(first.accessToken));
-    expect(own.body.booking).toMatchObject({ role: "PASSENGER", amount: 80 });
+    expect(own.body.booking).toMatchObject({ role: "PASSENGER", amount: 78 });
     expect(JSON.stringify(own.body.booking)).not.toContain("Karim Second");
   });
 });
@@ -227,7 +234,9 @@ describe("account lock and ride sharing (proposal 17.1)", () => {
     const admin = await registerUser({ role: "SUPER_ADMIN", studentVerificationStatus: "VERIFIED" });
     const { rider, offer } = await openOffer(3);
     const area = await subArea();
+    await prisma.user.update({ where: { id: rider.id }, data: { riderActive: false } });
     const request = (await postRequest(rider.accessToken, requestBody(area.id, { startTime: fromNow(8 * HOUR).toISOString() }))).body.request;
+    await prisma.user.update({ where: { id: rider.id }, data: { riderActive: true } });
     const passenger = await verifiedUser();
     const booking = (await book(passenger.accessToken, offer.id)).body.booking;
 

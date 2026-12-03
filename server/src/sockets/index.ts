@@ -4,6 +4,7 @@ import { z } from "zod";
 import { env } from "../config/env.js";
 import { rules } from "../config/rules.js";
 import { userFromAccessToken } from "../middleware/authenticate.js";
+import { onActivityTransition } from "../modules/activities/events.js";
 import { onChatEvent, type ChatEvent } from "../modules/chat/chat-events.js";
 import { assertChatParticipant, markChatRead, messageViewById, sendTextMessage, unreadTotal } from "../modules/chat/chat.service.js";
 import { createLiveLocationGate, locationSchema, stopSchema } from "../modules/geo/live-location.js";
@@ -66,6 +67,24 @@ export function attachSockets(httpServer: HttpServer) {
     } catch (error) {
       const code = error instanceof AppError ? error.code : "UNAUTHENTICATED";
       next(Object.assign(new Error(code), { data: { code } }));
+    }
+  });
+
+  // Tracks per-activity stop callbacks so ride completion/cancellation immediately stops sharing.
+  const activityStopHooks = new Map<string, Set<() => void>>();
+  const stopTransitionListening = onActivityTransition((event) => {
+    if (event.from.status === "IN_PROGRESS" && event.to.status !== "IN_PROGRESS") {
+      const hooks = activityStopHooks.get(event.activityId);
+      if (hooks) {
+        for (const fn of [...hooks]) fn();
+        activityStopHooks.delete(event.activityId);
+      }
+      if (event.accepterId) {
+        io.to(userRoom(event.creatorId)).to(userRoom(event.accepterId)).emit("location:stopped", {
+          activityId: event.activityId,
+          userId: event.type === "RIDE_REQUEST" ? event.accepterId : event.creatorId,
+        });
+      }
     }
   });
 
@@ -144,30 +163,40 @@ export function attachSockets(httpServer: HttpServer) {
       }
     });
 
-    // Live location during a ride: relayed to the other participant only,
+    // Live location during an active ride: relayed from Rider to Passenger only,
     // never stored. Updates closer than rules.liveLocation.minInterval are dropped.
     const liveLocation = createLiveLocationGate(userId);
     const sharing = new Map<string, string>();
+    const unregisterStopHooks = new Map<string, () => void>();
+
+    const stopSharing = (activityId: string) => {
+      const peer = sharing.get(activityId);
+      sharing.delete(activityId);
+      liveLocation.forget(activityId);
+      unregisterStopHooks.get(activityId)?.();
+      unregisterStopHooks.delete(activityId);
+      if (peer) io.to(userRoom(peer)).emit("location:stopped", { activityId, userId });
+    };
 
     socket.on("location:share", async (payload: unknown, ack?: Ack) => {
       try {
         const update = locationSchema.parse(payload);
         const peer = await liveLocation.peer(update.activityId);
         if (!liveLocation.take(update.activityId)) return ack?.({ ok: true, dropped: true });
-        sharing.set(update.activityId, peer);
+        if (!sharing.has(update.activityId)) {
+          sharing.set(update.activityId, peer);
+          const hooks = activityStopHooks.get(update.activityId) ?? new Set<() => void>();
+          const hook = () => stopSharing(update.activityId);
+          hooks.add(hook);
+          activityStopHooks.set(update.activityId, hooks);
+          unregisterStopHooks.set(update.activityId, () => hooks.delete(hook));
+        }
         io.to(userRoom(peer)).emit("location:update", { ...update, userId, at: new Date().toISOString() });
         ack?.({ ok: true });
       } catch (error) {
         ack?.(errorPayload(error));
       }
     });
-
-    const stopSharing = (activityId: string) => {
-      const peer = sharing.get(activityId);
-      sharing.delete(activityId);
-      liveLocation.forget(activityId);
-      if (peer) io.to(userRoom(peer)).emit("location:stopped", { activityId, userId });
-    };
 
     socket.on("location:stop", (payload: unknown) => {
       const parsed = stopSchema.safeParse(payload);
@@ -187,6 +216,8 @@ export function attachSockets(httpServer: HttpServer) {
     io,
     close: async () => {
       stopListening();
+      stopTransitionListening();
+      activityStopHooks.clear();
       setSocketServer(undefined);
       await io.close();
     },

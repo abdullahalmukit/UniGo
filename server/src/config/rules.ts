@@ -293,9 +293,9 @@ export const rules = {
   // Live location during a ride (Barikoi maps). Opt-in by each participant,
   // relayed to the other participant only, never stored.
   liveLocation: {
-    // Activity types and statuses in which a participant may share
+    // Activity types and statuses in which the Rider may share live GPS location
     types: ["RIDE_REQUEST", "RIDE_BOOKING"] as const,
-    statuses: ["ACCEPTED", "IN_PROGRESS"] as const,
+    statuses: ["IN_PROGRESS"] as const,
     // Updates closer together than this are dropped
     minInterval: 2 * 1000,
     // How long a participant check is reused before the database is read again
@@ -311,13 +311,16 @@ export const rules = {
     addressMaxLength: 255,
     // Start Ride is allowed from this long before the start time (B3a Q4)
     startAllowedBefore: 30 * MINUTE,
+    // Automatically complete started rides if not manually ended within this window
+    autoCompleteAfterStart: 6 * HOUR,
     // Search: straight-line distance from the chosen point (B3a Q6)
     searchRadiusKm: [1, 2, 5],
     defaultSearchRadiusKm: 2,
     pageSize: 30,
-    // Suggested fare: OSRM route distance x the admin rate per km
-    fareEstimate: { timeout: 3000, cacheSize: 1000, cacheTtl: DAY, perUser: { window: MINUTE, max: 20 } },
+    // Suggested/automatic fare: route distance x the admin rate per km
+    fareEstimate: { timeout: 3000, cacheSize: 1000, cacheTtl: DAY, perUser: { window: MINUTE, max: 30 } },
     ratePerKm: { min: 1, max: 500 },
+    defaultRatePerKm: 15,
   },
 
   // B4: Food Delivery (proposal section 10, B4 decisions)

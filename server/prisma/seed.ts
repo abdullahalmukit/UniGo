@@ -45,6 +45,11 @@ for (const { code, sortOrder } of serviceCategories) {
 }
 console.log(`Seeded ${serviceCategories.length} service categories.`);
 
+if ((await prisma.fareSetting.count()) === 0) {
+  await prisma.fareSetting.create({ data: { ratePerKm: 15 } });
+  console.log("Seeded default fare rate: 15 BDT/km.");
+}
+
 // The admin is not a student, so it stays UNVERIFIED. An existing account with
 // this email is promoted to SUPER_ADMIN; its password is not changed.
 if (env.SEED_ADMIN_EMAIL && env.SEED_ADMIN_PASSWORD) {

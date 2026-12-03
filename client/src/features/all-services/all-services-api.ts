@@ -7,7 +7,7 @@ export type ServiceRequestCardItem = {
   id: string;
   activityId?: string;
   feature: "ride" | "food" | "carpool" | "service";
-  kind: "RIDE_REQUEST" | "FOOD" | "CARPOOL_POST" | "SERVICE";
+  kind: "RIDE_REQUEST" | "RIDE_OFFER" | "FOOD" | "CARPOOL_POST" | "SERVICE";
   status: "OPEN";
   title: string;
   creator: MiniProfile;

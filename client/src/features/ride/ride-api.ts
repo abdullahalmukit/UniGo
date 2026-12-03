@@ -42,6 +42,7 @@ export type RideRequest = {
   status: ActivityStatus;
   subStatus: string | null;
   startTime: string;
+  startedAt?: string | null;
   pickup: Place;
   destination: Place;
   offeredAmount: number;
@@ -56,6 +57,7 @@ export type RideRequest = {
   mine: boolean;
   role: "PASSENGER" | "RIDER" | null;
   completionRequestedBy: CompletionBy;
+  paymentStatus?: "UNPAID" | "PAID" | null;
   createdAt: string;
   // The other participant's phone while the ride runs (detail only, B3b-1)
   phone?: string | null;
@@ -65,6 +67,8 @@ export type RideBookingSummary = {
   activityId: string;
   status: ActivityStatus;
   subStatus: string | null;
+  startedAt?: string | null;
+  paymentStatus?: "UNPAID" | "PAID" | null;
   seatsBooked: number;
   amount: number;
   passenger: MiniProfile | null;
@@ -111,11 +115,13 @@ export type RideItem = RideRequest | RideOffer;
 
 export type RideConfig = {
   amount: { min: number; max: number };
+  defaultRatePerKm?: number;
   passengers: { min: number; max: number };
   notesMaxLength: number;
   searchRadiusKm: number[];
   defaultSearchRadiusKm: number;
   startAllowedBeforeMinutes: number;
+  autoCompleteAfterStartHours?: number;
   earliestFromNowMinutes: number;
   latestFromNowHours: number;
   seats: { bike: { min: number; max: number }; car: { min: number; max: number } };
@@ -137,7 +143,6 @@ export type RequestInput = {
   pickup: Place;
   destination: Place;
   startTime: string;
-  offeredAmount: number;
   passengerCount: number;
   notes: string | null;
   subAreaId: string;
@@ -147,7 +152,6 @@ export type OfferInput = {
   pickup: Place;
   destination: Place;
   departureTime: string;
-  farePerSeat: number;
   vehicleId: string;
   seats: number;
   notes: string | null;
@@ -174,7 +178,7 @@ export function listRides(filters: RideFilters = {}) {
   if (filters.subAreaId) params.set("subAreaId", filters.subAreaId);
   if (filters.page && filters.page > 1) params.set("page", String(filters.page));
   const query = params.toString();
-  return api<{ items: RideItem[]; page: number; hasMore: boolean }>(`/rides${query ? `?${query}` : ""}`);
+  return api<{ items: RideItem[]; page: number; hasMore: boolean; mode?: "RIDER" | "PASSENGER" }>(`/rides${query ? `?${query}` : ""}`);
 }
 
 export type FareEstimate = { distanceKm: number | null; ratePerKm: number | null; suggested: number | null };
@@ -187,8 +191,6 @@ export const createRequest = (input: RequestInput) => api<{ request: RideRequest
 export const getRequest = (id: string) => api<{ request: RideRequest }>(`/rides/requests/${enc(id)}`);
 export const updateRequest = (id: string, input: Partial<RequestInput>) =>
   api<{ request: RideRequest }>(`/rides/requests/${enc(id)}`, { method: "PATCH", body: input });
-export const upgradeRequest = (id: string, offeredAmount: number) =>
-  api<{ request: RideRequest }>(`/rides/requests/${enc(id)}/upgrade`, { method: "POST", body: { offeredAmount } });
 export const acceptRequest = (id: string, vehicleId: string) =>
   api<{ request: RideRequest }>(`/rides/requests/${enc(id)}/accept`, { method: "POST", body: { vehicleId } });
 
@@ -203,6 +205,7 @@ export const getBooking = (activityId: string) => api<{ booking: RideBooking }>(
 
 // Lifecycle steps of an accepted ride (B2a endpoints)
 export const startActivity = (id: string) => api(`/activities/${enc(id)}/start`, { method: "POST" });
+export const endRide = (id: string) => api(`/activities/${enc(id)}/end`, { method: "POST" });
 export const requestCompletion = (id: string) => api(`/activities/${enc(id)}/request-completion`, { method: "POST" });
 export const confirmCompletion = (id: string) => api(`/activities/${enc(id)}/confirm-completion`, { method: "POST" });
 export const cancelActivity = (id: string, reason: string) => api(`/activities/${enc(id)}/cancel`, { method: "POST", body: { reason } });

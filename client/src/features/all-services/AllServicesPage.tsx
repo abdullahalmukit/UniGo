@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { featureList } from "../../app/feature-list";
 import { useSession } from "../../app/use-session";
+import { useMe } from "../account/account-api";
 import { buttonStyles, EmptyState, PageHeader } from "../../components/ui";
 import { SkeletonList } from "../account/SubPage";
 import { listAllRequests, type ServiceFeature, type ServiceRequestCardItem } from "./all-services-api";
@@ -22,6 +23,8 @@ const FEATURES: { key: ServiceFeature; labelKey: string }[] = [
 export function AllServicesPage() {
   const { t } = useTranslation();
   const isGuest = useSession().status !== "authenticated";
+  const me = useMe();
+  const isRiderMode = Boolean(me?.isVerifiedRider && me?.riderActive);
   const loginLink = `/login?next=${encodeURIComponent("/services")}`;
 
   const [feature, setFeature] = useState<ServiceFeature>("all");
@@ -107,7 +110,10 @@ export function AllServicesPage() {
                 </>
               ) : (
                 <>
-                  <Link to={key === "carpool" ? "/carpool/posts/new" : `/${key}/requests/new`} className={buttonStyles.primary}>
+                  <Link
+                    to={key === "carpool" ? "/carpool/posts/new" : key === "ride" && isRiderMode ? "/ride/offers/new" : `/${key}/requests/new`}
+                    className={buttonStyles.primary}
+                  >
                     {t("services.create")}
                   </Link>
                   <Link to={`/${key}`} className={buttonStyles.secondary}>

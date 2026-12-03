@@ -7,6 +7,7 @@ import { PaymentCard } from "../activity/PaymentCard";
 import { ReviewPanel } from "../activity/ReviewPanel";
 import { RaiseDisputeSheet } from "../activity/RaiseDisputeSheet";
 import { ReportSheet } from "../activity/ReportSheet";
+import { useFeedRefresh } from "../activity/feed-api";
 import { BottomSheet, FormAlert } from "../../components/form";
 import formStyles from "../../components/form.module.css";
 import { StatusChip } from "../../components/StatusChip";
@@ -27,12 +28,11 @@ import {
   getRequest,
   removeOffer,
   stopOffer,
-  upgradeRequest,
   type RideBooking,
   type RideOffer,
   type RideRequest,
 } from "./ride-api";
-import { useRiderStatus } from "./ride-hooks";
+import { useRideConfig, useRiderStatus } from "./ride-hooks";
 import { ReasonField, RideActions } from "./RideActions";
 import { PersonRow, Route, taka, VehicleLine } from "./RideCard";
 import styles from "./ride.module.css";
@@ -40,6 +40,8 @@ import { BestMatches } from "../matching/BestMatches";
 import { WalletActionPreview } from "../wallet/WalletNotice";
 
 const TERMINAL = ["COMPLETED", "CANCELLED", "EXPIRED", "NOT_MARKED"];
+const showPaymentForRide = (status: string, paymentStatus?: "UNPAID" | "PAID" | null) =>
+  status === "IN_PROGRESS" || status === "DISPUTED" || status === "COMPLETED" || (status === "CANCELLED" && paymentStatus === "PAID");
 
 function useLoad<T>(load: () => Promise<T>) {
   const [value, setValue] = useState<T | null>(null);
@@ -71,14 +73,19 @@ export function RequestDetailPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const rider = useRiderStatus();
+  const config = useRideConfig();
   const { value: request, error, reload } = useLoad(useCallback(() => getRequest(id).then((r) => r.request), [id]));
+  useFeedRefresh(reload);
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [paidOverride, setPaidOverride] = useState<"PAID" | "UNPAID" | null>(null);
+  useEffect(() => setPaidOverride(null), [id]);
 
   if (!request) return <LoadState error={error} title={t("ride.kind.request")} />;
   const isOpen = request.status === "OPEN";
   const participant = request.role !== null;
+  const effectivePaymentStatus = paidOverride ?? request.paymentStatus ?? null;
+  const paymentVisible = participant && showPaymentForRide(request.status, effectivePaymentStatus);
 
   return (
     <div className={styles.narrow}>
@@ -102,6 +109,7 @@ export function RequestDetailPage() {
         activityId={request.id}
         status={request.status}
         participant={participant && Boolean(request.rider)}
+        isRider={request.role === "RIDER"}
         peerName={(request.role === "PASSENGER" ? request.rider : request.passenger)?.name}
       />
       <section className={styles.section}>
@@ -117,9 +125,6 @@ export function RequestDetailPage() {
           <Link to={`/ride/requests/${request.id}/edit`} className={buttonStyles.secondary}>
             {t("ride.actions.edit")}
           </Link>
-          <button type="button" className={buttonStyles.secondary} onClick={() => setUpgradeOpen(true)}>
-            {t("ride.actions.upgrade")}
-          </button>
           <button type="button" className={buttonStyles.secondary} onClick={() => setDeleteOpen(true)}>
             {t("ride.actions.delete")}
           </button>
@@ -136,7 +141,16 @@ export function RequestDetailPage() {
           )}
         </div>
       )}
-      {participant && request.status !== "OPEN" && <PaymentCard activityId={request.id} />}
+      {paymentVisible && (
+        <PaymentCard
+          key={`${request.id}-${request.status}-${effectivePaymentStatus ?? ""}`}
+          activityId={request.id}
+          onChanged={(updated) => {
+            setPaidOverride(updated.status);
+            reload();
+          }}
+        />
+      )}
       {participant && request.status === "COMPLETED" && <ReviewPanel activityId={request.id} />}
       {request.mine && TERMINAL.includes(request.status) && (
         <Link to={`/ride/requests/new?from=${request.id}`} className={buttonStyles.secondary}>
@@ -151,11 +165,14 @@ export function RequestDetailPage() {
           completionRequestedBy={request.completionRequestedBy}
           chatId={request.chatId}
           onChanged={reload}
+          isRider={request.role === "RIDER"}
+          startTime={request.startTime}
+          startAllowedBeforeMinutes={config?.startAllowedBeforeMinutes}
+          paymentStatus={effectivePaymentStatus}
         />
       )}
 
       {acceptOpen && rider && <AcceptSheet request={request} rider={rider} onClose={() => setAcceptOpen(false)} onDone={reload} />}
-      {upgradeOpen && <UpgradeSheet request={request} onClose={() => setUpgradeOpen(false)} onDone={reload} />}
       <ConfirmSheet
         title={t("ride.actions.deleteTitle")}
         open={deleteOpen}
@@ -235,36 +252,6 @@ function AcceptSheet({
   );
 }
 
-function UpgradeSheet({ request, onClose, onDone }: { request: RideRequest; onClose: () => void; onDone: () => void }) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const [amount, setAmount] = useState(String(request.offeredAmount + 10));
-  const [error, setError] = useState<string | null>(null);
-  const save = async () => {
-    try {
-      await upgradeRequest(request.id, Number(amount));
-      toast.show(t("ride.form.saved"));
-      onClose();
-      onDone();
-    } catch (failure) {
-      const errors = formErrors(failure, t);
-      setError(errors.form ?? Object.values(errors.fields)[0] ?? t("errors.generic"));
-    }
-  };
-  return (
-    <BottomSheet title={t("ride.actions.upgrade")} open onClose={onClose}>
-      {error && <FormAlert>{error}</FormAlert>}
-      <label className={formStyles.field}>
-        <span className={formStyles.label}>{t("ride.form.offeredAmount")}</span>
-        <input className={styles.select} type="number" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
-      </label>
-      <button type="button" className={buttonStyles.primary} onClick={() => void save()}>
-        {t("ride.form.save")}
-      </button>
-    </BottomSheet>
-  );
-}
-
 // --- Ride offer
 
 export function OfferDetailPage() {
@@ -273,6 +260,7 @@ export function OfferDetailPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const { value: offer, error, reload } = useLoad(useCallback(() => getOffer(id).then((r) => r.offer), [id]));
+  const rider = useRiderStatus();
   const [seats, setSeats] = useState(1);
   const [busy, setBusy] = useState(false);
   const [bookError, setBookError] = useState<string | null>(null);
@@ -283,7 +271,7 @@ export function OfferDetailPage() {
   const open = offer.status === "OPEN" && new Date(offer.departureTime) > new Date();
   const myBooking = offer.myBooking;
   const activeBookings = (offer.bookings ?? []).filter((b) => ["ACCEPTED", "IN_PROGRESS", "DISPUTED"].includes(b.status));
-  const canBook = !offer.mine && open && (!myBooking || !["ACCEPTED", "IN_PROGRESS", "DISPUTED"].includes(myBooking.status));
+  const canBook = !offer.mine && !rider?.canOffer && open && (!myBooking || !["ACCEPTED", "IN_PROGRESS", "DISPUTED"].includes(myBooking.status));
 
   const book = async () => {
     setBusy(true);
@@ -453,10 +441,16 @@ export function BookingDetailPage() {
 
 function BookingView({ booking, reload, language }: { booking: RideBooking; reload: () => void; language: string }) {
   const { t } = useTranslation();
+  const config = useRideConfig();
+  useFeedRefresh(reload);
   const [disputeSheet, setDisputeSheet] = useState(false);
   const [reportSheet, setReportSheet] = useState(false);
+  const [paidOverride, setPaidOverride] = useState<"PAID" | "UNPAID" | null>(null);
+  useEffect(() => setPaidOverride(null), [booking.activityId]);
   const active = ["ACCEPTED", "IN_PROGRESS", "DISPUTED"].includes(booking.status);
   const other = booking.role === "RIDER" ? booking.passenger : booking.rider;
+  const effectivePaymentStatus = paidOverride ?? booking.paymentStatus ?? null;
+  const paymentVisible = showPaymentForRide(booking.status, effectivePaymentStatus);
   return (
     <div className={styles.narrow}>
       <SubPageHeader title={t("ride.booking.title")} back={`/ride/offers/${booking.offer.id}`} action={<StatusChip status={booking.status} />} />
@@ -467,6 +461,7 @@ function BookingView({ booking, reload, language }: { booking: RideBooking; relo
         activityId={booking.activityId}
         status={booking.status}
         participant
+        isRider={booking.role === "RIDER"}
         peerName={other?.name}
       />
       <section className={styles.section}>
@@ -477,7 +472,16 @@ function BookingView({ booking, reload, language }: { booking: RideBooking; relo
         {booking.role === "RIDER" && booking.passenger && <PersonRow person={booking.passenger} caption={t("ride.role.passenger")} />}
         <ContactRow phone={booking.phone} name={booking.role === "RIDER" ? booking.passenger?.name : booking.rider?.name} />
       </section>
-      <PaymentCard activityId={booking.activityId} />
+      {paymentVisible && (
+        <PaymentCard
+          key={`${booking.activityId}-${booking.status}-${effectivePaymentStatus ?? ""}`}
+          activityId={booking.activityId}
+          onChanged={(updated) => {
+            setPaidOverride(updated.status);
+            reload();
+          }}
+        />
+      )}
       {booking.status === "COMPLETED" && <ReviewPanel activityId={booking.activityId} />}
       <RideActions
         activityId={booking.activityId}
@@ -486,6 +490,10 @@ function BookingView({ booking, reload, language }: { booking: RideBooking; relo
         completionRequestedBy={booking.completionRequestedBy}
         chatId={booking.chatId}
         onChanged={reload}
+        isRider={booking.role === "RIDER"}
+        startTime={booking.startTime}
+        startAllowedBeforeMinutes={config?.startAllowedBeforeMinutes}
+        paymentStatus={effectivePaymentStatus}
       />
       {active && booking.status !== "DISPUTED" && (
         <div className={styles.actions}>
