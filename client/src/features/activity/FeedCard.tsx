@@ -274,7 +274,8 @@ function Actions({ item, onChanged }: { item: FeedItem; onChanged: () => void })
     );
   }
 
-  // ACCEPTED and IN_PROGRESS: start, mark completed, confirm, chat, cancel
+  // ACCEPTED and IN_PROGRESS: rider-only Start Ride / End Ride, payment-aware
+  const rideItemIsRider = item.kind === "RIDE_REQUEST" && item.role === "ACCEPTED";
   return (
     <div className={styles.actions}>
       <RideActions
@@ -285,6 +286,8 @@ function Actions({ item, onChanged }: { item: FeedItem; onChanged: () => void })
         chatId={item.chatId}
         onChanged={onChanged}
         sticky={false}
+        isRider={rideItemIsRider}
+        startTime={item.time}
         paymentStatus={item.payment?.status ?? null}
       />
       {open}

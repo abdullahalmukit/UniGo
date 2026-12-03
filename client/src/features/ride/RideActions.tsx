@@ -6,13 +6,14 @@ import { ConfirmSheet } from "../../components/ConfirmSheet";
 import { useToast } from "../../components/toast";
 import { buttonStyles } from "../../components/ui";
 import { formErrors } from "../../lib/errors";
-import { cancelActivity, confirmCompletion, requestCompletion, startActivity, type ActivityStatus, type CompletionBy } from "./ride-api";
+import { cancelActivity, confirmCompletion, endRide, startActivity, type ActivityStatus, type CompletionBy } from "./ride-api";
 import styles from "./ride.module.css";
 
-// The steps of an accepted ride for its two participants (proposal 8.6, 7.3):
-// Start Ride (from 30 minutes before), mark completed, confirm, cancel with a
-// reason (confirm sheet), open the chat. The server decides; this only offers
-// the steps that fit the status.
+// The steps of an accepted ride for its two participants:
+// - Start Ride: Rider only, from startAllowedBeforeMinutes before startTime.
+// - Payment: unlocks only after Ride Starts.
+// - End Ride: Rider only, only after payment is confirmed PAID.
+// - Cancel: with a reason before completion.
 export function RideActions({
   activityId,
   status,
@@ -22,6 +23,9 @@ export function RideActions({
   onChanged,
   sticky = true,
   paymentStatus = null,
+  isRider = false,
+  startTime,
+  startAllowedBeforeMinutes = 30,
 }: {
   activityId: string;
   status: ActivityStatus;
@@ -31,8 +35,10 @@ export function RideActions({
   onChanged: () => void;
   // Off inside Activity cards
   sticky?: boolean;
-  // When provided, Confirm is blocked until payment is PAID
   paymentStatus?: "PAID" | "UNPAID" | null;
+  isRider?: boolean;
+  startTime?: string;
+  startAllowedBeforeMinutes?: number;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -55,23 +61,36 @@ export function RideActions({
 
   const completionRequested = subStatus === "COMPLETION_REQUESTED";
   const active = status === "ACCEPTED" || status === "IN_PROGRESS" || status === "DISPUTED";
+  const startReady = !startTime || Date.now() >= new Date(startTime).getTime() - startAllowedBeforeMinutes * 60_000;
 
   return (
     <div className={sticky ? `${styles.actions} ${styles.sticky}` : styles.actions}>
-      {status === "ACCEPTED" && (
-        <button type="button" className={buttonStyles.primary} disabled={busy} onClick={() => void run(() => startActivity(activityId), t("ride.actions.started"))}>
-          {t("ride.actions.start")}
-        </button>
+      {status === "ACCEPTED" && isRider && (
+        startReady ? (
+          <button type="button" className={buttonStyles.primary} disabled={busy} onClick={() => void run(() => startActivity(activityId), t("ride.actions.started"))}>
+            {t("ride.actions.start")}
+          </button>
+        ) : (
+          <p className={styles.muted}>{t("ride.actions.startOpensSoon", { minutes: startAllowedBeforeMinutes })}</p>
+        )
       )}
-      {status === "IN_PROGRESS" && !completionRequested && (
-        <button
-          type="button"
-          className={buttonStyles.primary}
-          disabled={busy}
-          onClick={() => void run(() => requestCompletion(activityId), t("ride.actions.completionAsked"))}
-        >
-          {t("ride.actions.complete")}
-        </button>
+      {status === "ACCEPTED" && !isRider && <p className={styles.muted}>{t("ride.actions.waitingRiderStart")}</p>}
+
+      {status === "IN_PROGRESS" && !completionRequested && isRider && (
+        <>
+          <button
+            type="button"
+            className={buttonStyles.primary}
+            disabled={busy || paymentStatus !== "PAID"}
+            onClick={() => void run(() => endRide(activityId), t("ride.actions.ended"))}
+          >
+            {t("ride.actions.end")}
+          </button>
+          {paymentStatus !== "PAID" && <p className={styles.muted}>{t("ride.actions.payBeforeEnd")}</p>}
+        </>
+      )}
+      {status === "IN_PROGRESS" && !completionRequested && !isRider && (
+        <p className={styles.muted}>{t(paymentStatus === "PAID" ? "ride.actions.waitingRiderEnd" : "ride.actions.passengerPayHint")}</p>
       )}
       {completionRequested && completionRequestedBy === "OTHER" && (
         <>

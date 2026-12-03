@@ -53,6 +53,7 @@ function PlaceSheet({ title, initial, onClose, onPick }: { title: string; initia
   const [point, setPoint] = useState<LatLng>(initial ?? DEFAULT_CENTER);
   const [center, setCenter] = useState<LatLng>(initial ?? DEFAULT_CENTER);
   const [address, setAddress] = useState(initial?.address ?? "");
+  const [picked, setPicked] = useState(Boolean(initial));
   const [failed, setFailed] = useState(false);
   const debounced = useDebounced(query, SEARCH_DEBOUNCE_MS);
   const keepAddressOnce = useRef(false);
@@ -72,15 +73,21 @@ function PlaceSheet({ title, initial, onClose, onPick }: { title: string; initia
   const onMove = useCallback(
     (next: LatLng) => {
       setPoint(next);
+      setPicked(true);
       if (keepAddressOnce.current) {
         keepAddressOnce.current = false;
         return;
       }
+      const fallback = `${next.lat.toFixed(5)}, ${next.lng.toFixed(5)}`;
+      setAddress((current) => current || fallback);
       const current = ++lookupId.current;
       geocoder
         .reverse(next.lat, next.lng, language)
-        .then((name) => name && current === lookupId.current && setAddress(name))
-        .catch(() => undefined);
+        .then((name) => {
+          if (current !== lookupId.current) return;
+          setAddress(name || fallback);
+        })
+        .catch(() => setAddress((cur) => cur || fallback));
     },
     [language],
   );
@@ -91,6 +98,7 @@ function PlaceSheet({ title, initial, onClose, onPick }: { title: string; initia
     setAddress(place.label);
     setCenter({ lat: place.lat, lng: place.lng });
     setPoint({ lat: place.lat, lng: place.lng });
+    setPicked(true);
     setResults([]);
     setQuery("");
   };
@@ -120,11 +128,19 @@ function PlaceSheet({ title, initial, onClose, onPick }: { title: string; initia
           <MapPicker center={center} onMove={onMove} />
         </Suspense>
       </div>
-      <TextField label={t("ride.place.address")} value={address} onChange={setAddress} maxLength={255} />
+      <div className={formStyles.field}>
+        <span className={formStyles.label}>{t("ride.place.address")}</span>
+        <div className={styles.placeButton} aria-live="polite">
+          <MapPin aria-hidden size={18} />
+          <span className={picked && address ? undefined : styles.placeEmpty}>
+            {picked && address ? address : t("ride.place.mapOnlyHint")}
+          </span>
+        </div>
+      </div>
       <button
         type="button"
         className={buttonStyles.primary}
-        disabled={!address.trim()}
+        disabled={!picked || !address.trim()}
         onClick={() => onPick({ address: address.trim(), lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) })}
       >
         {t("ride.place.use")}

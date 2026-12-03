@@ -395,6 +395,7 @@
     "PAYMENT_METHOD_REQUIRED": "Choose how it was paid first.",
     "PAYMENT_ALREADY_PAID": "This payment is already marked paid.",
     "PAYMENT_NOT_DUE": "This payment cannot be marked paid now.",
+    "PAYMENT_REQUIRED": "Complete and confirm payment before ending the ride.",
     "NOT_PAYEE": "Only the person who receives the money can mark it paid.",
     "REVIEW_ALREADY_HIDDEN": "This review is already hidden.",
     "FOOD_NOT_FOUND": "This food request was not found.",
@@ -438,7 +439,11 @@
     "MATCH_CONTEXT_REQUIRED": "Choose a place, or open one of your own requests, to see matches.",
     "MATCH_SOURCE_CLOSED": "This item is no longer open.",
     "MATCH_SOURCE_NOT_FOUND": "Your request or offer was not found.",
-    "NO_RECIPIENTS": "Nobody matches this audience."
+    "NO_RECIPIENTS": "Nobody matches this audience.",
+    "RIDER_MODE_ACTIVE": "Switch off Rider Mode to act as a passenger.",
+    "ROUTE_UNAVAILABLE": "Could not calculate the route between pickup and destination. Please adjust your locations and try again.",
+    "SAME_LOCATION": "Pickup and destination must be different locations.",
+    "FARE_NOT_EDITABLE": "Fares are calculated automatically and cannot be edited or negotiated."
   },
   "verification": {
     "title": "Verify your student status",
@@ -774,6 +779,7 @@
     "fares": {
       "current": "Rate per km",
       "none": "No rate set yet: no suggested fare is shown.",
+      "defaultRate": "Using default rate: ৳{{rate}} per km (set a custom rate below).",
       "rate": "৳{{rate}} per km",
       "newRate": "New rate per km (৳)",
       "hint": "From ৳{{min}} to ৳{{max}}. Applies from now.",
@@ -1622,6 +1628,8 @@
     "yours": "Yours",
     "mapLabel": "Map of open rides",
     "empty": "No open rides right now. Ask for one with Need a Ride.",
+    "emptyForRider": "No open passenger ride requests right now.",
+    "emptyForPassenger": "No open ride offers right now. Ask for a ride with Need a Ride.",
     "emptyFiltered": "No rides match these filters.",
     "loadFailed": "Could not load rides.",
     "loadMore": "Load more",
@@ -1646,8 +1654,37 @@
     "place": {
       "choose": "Choose a place",
       "search": "Search a place",
-      "address": "Address",
+      "address": "Selected location",
+      "mapOnlyHint": "Move the map or pick a search result",
       "use": "Use this place"
+    },
+    "mode": {
+      "title": "Rider Mode",
+      "riderOn": "Rider Mode ON",
+      "riderOff": "Rider Mode OFF (Passenger Mode)",
+      "riderOnHint": "You are acting as a Rider: view and accept passenger requests, and create ride offers.",
+      "riderOffHint": "You are acting as a Passenger: view and book rider offers, and create ride requests.",
+      "feedRider": "Passenger ride requests",
+      "feedPassenger": "Available ride offers",
+      "switchToPassenger": "Switch to Passenger Mode (Rider Mode OFF)",
+      "switchToRider": "Turn Rider Mode ON",
+      "switchedToPassenger": "Switched to Passenger Mode."
+    },
+    "routeMap": {
+      "title": "Pickup & Destination",
+      "hint": "Select both points directly on the map, or search to drop a marker. Drag either marker to adjust.",
+      "swap": "Swap",
+      "selecting": "Selecting on map",
+      "pickPickup": "Tap map or search to set pickup location",
+      "pickDestination": "Tap map or search to set destination location",
+      "searchPickup": "Search pickup on map",
+      "searchDestination": "Search destination on map",
+      "mapLabel": "Interactive route map for selecting pickup and destination",
+      "pinModeLabel": "Map selection mode",
+      "modeMarkers": "Tap map & drag pins",
+      "modeCenter": "Center pin (move map)",
+      "setPickupCenter": "Set Pickup here",
+      "setDestCenter": "Set Destination here"
     },
     "subArea": {
       "label": "Sub-area",
@@ -1682,7 +1719,16 @@
       "editOffer": "Edit offer",
       "lockedHint": "This offer has bookings, so its details are locked. You can still add seats.",
       "notActiveRider": "Only Active riders can offer rides. Open Drive with UniGo to become a rider or switch to Active.",
-      "copied": "Copied from your earlier post. Choose a new time and check the details."
+      "copied": "Copied from your earlier post. Choose a new time and check the details.",
+      "calculatingFare": "Calculating route and automatic fare…",
+      "routeCalcFailed": "Could not calculate a driving route between Pickup and Destination. Please adjust your markers and try again.",
+      "sameLocation": "Pickup and Destination must be different locations on the map.",
+      "autoFareLabel": "Calculated fare",
+      "autoFarePerSeatLabel": "Calculated fare per seat",
+      "seatUnit": "seat",
+      "ratePerKmNote": "৳{{rate}}/km",
+      "autoFareNote": "Auto-calculated from route distance",
+      "riderModeOnForRequest": "You are currently in Rider Mode ON. Switch off Rider Mode to create a passenger ride request."
     },
     "actions": {
       "accept": "Accept request",
@@ -1692,6 +1738,13 @@
       "booked": "Seat booked. A chat is open.",
       "start": "Start Ride",
       "started": "Ride started.",
+      "startOpensSoon": "Start Ride opens {{minutes}} minutes before pickup time.",
+      "waitingRiderStart": "Waiting for the rider to start the ride.",
+      "end": "End Ride",
+      "ended": "Ride ended and marked completed.",
+      "payBeforeEnd": "Confirm payment above before ending the ride.",
+      "passengerPayHint": "Choose a payment method and pay above once you reach the destination. The rider will end the ride after confirming receipt.",
+      "waitingRiderEnd": "Payment confirmed. Waiting for the rider to end the ride.",
       "complete": "Mark completed",
       "completionAsked": "Asked the other person to confirm.",
       "confirm": "Confirm completed",
@@ -2252,11 +2305,18 @@
     "routeUnavailable": "The road route is not available right now.",
     "etaPickup": "Reaches the pickup in about {{time}} ({{km}} km)",
     "etaDestination": "Reaches the destination in about {{time}} ({{km}} km)",
+    "etaDisclaimer": "Estimated from road distance (does not include live traffic).",
+    "progressLabel": "Ride progress",
+    "roleRider": "Rider",
+    "waitingRiderLocation": "Waiting for the rider's live location…",
+    "navigateGoogleMaps": "Navigate with Google Maps",
     "shareLocation": "Share my live location",
     "stopSharing": "Stop sharing my location",
-    "privacy": "Only the other person on this ride sees your location, only while you share it. UniGo does not store it.",
+    "privacy": "Only the passenger on this ride sees your live location while the ride is in progress. UniGo does not store it.",
     "peerSharing": "{{name}} is sharing their live location",
     "peerLastSeen": "{{name}}'s location: last seen {{minutes}} min ago",
+    "weakSignal": "GPS signal is weak. Accuracy may be limited.",
+    "networkReconnecting": "Network connection interrupted. Live location will resume when reconnected.",
     "you": "You",
     "otherPerson": "The other person",
     "errors": {
@@ -2264,7 +2324,7 @@
       "UNSUPPORTED": "This browser cannot share location.",
       "UNAVAILABLE": "Your location is not available right now."
     },
-    "mapUnsupported": "The map cannot be shown on this device. You can still type the address."
+    "mapUnsupported": "The map cannot be shown on this device."
   },
   "matching": {
     "title": "Best matches",

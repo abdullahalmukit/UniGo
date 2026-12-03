@@ -1,4 +1,4 @@
-import { api } from "../../lib/api";
+import { api, session } from "../../lib/api";
 import type { SignedLink } from "../account/account-api";
 
 // Drive with UniGo (server/src/modules/riders, B1).
@@ -91,7 +91,14 @@ export type ApplicationDraft = {
 
 export const getRiderOverview = () => api<RiderOverview>("/rider");
 export const getRiderDashboard = () => api<RiderDashboard>("/rider/dashboard");
-export const setRiderActive = (active: boolean) => api<RiderOverview>("/rider/active", { method: "PATCH", body: { active } });
+export async function setRiderActive(active: boolean) {
+  const overview = await api<RiderOverview>("/rider/active", { method: "PATCH", body: { active } });
+  const state = session.getState();
+  if (state.status === "authenticated") {
+    session.updateUser({ ...state.session.user, riderActive: overview.riderActive });
+  }
+  return overview;
+}
 
 // One multipart request: the form as JSON in "data", then each file. Vehicle
 // photos go in the same order as the vehicles.

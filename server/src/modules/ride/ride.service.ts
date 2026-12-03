@@ -21,12 +21,12 @@ import { rescheduleAfterStartChange, rescheduleRideOfferClose, rideOfferCloseJob
 import { lockUsers, runActivityTransaction, type Tx } from "../activities/transaction.js";
 import { boundingBox, distanceKm, type LatLng } from "../geo/distance.js";
 import { queueSubAreaNotification } from "../notifications/sub-area.service.js";
-import { activeBlocker, currentLicenceExpiry } from "../riders/rider-status.js";
+import { activeBlocker, currentLicenceExpiry, isUserInRiderMode } from "../riders/rider-status.js";
 import { blockedUserIds, isBlockedBetween } from "../users/blocks.service.js";
 import { createPaymentRecord } from "../payments/payments.service.js";
 import { participantPhone, participantPhones } from "../users/contact.js";
 import { seatLimits } from "../vehicles/vehicles.js";
-import { routeDistanceKm } from "./fare.service.js";
+import { calculateRideFare } from "./fare.service.js";
 import type { ListQuery, OfferEditInput, OfferInput, RequestEditInput, RequestInput } from "./ride.validation.js";
 import { bookingSelect, bookingView, completionBy, offerSelect, offerView, requestSelect, requestView, type OfferRow, type RequestRow } from "./ride.views.js";
 
@@ -121,10 +121,12 @@ async function assertActiveSubArea(db: Tx | typeof prisma, subAreaId: string | n
 const decimal = (value: number) => new Prisma.Decimal(value.toFixed(2));
 const toPoint = (p: { lat: number; lng: number }): LatLng => ({ lat: p.lat, lng: p.lng });
 
-// Best effort: a ride without a distance still works (8.2).
-async function distanceFor(pickup: LatLng, destination: LatLng) {
-  const km = await routeDistanceKm(pickup, destination);
-  return km === null ? null : decimal(km);
+function assertDistinctLocations(pickup: LatLng, destination: LatLng) {
+  if (Math.abs(pickup.lat - destination.lat) <= 1e-5 && Math.abs(pickup.lng - destination.lng) <= 1e-5) {
+    throw new AppError(400, "SAME_LOCATION", "Pickup and destination must be different locations", {
+      fields: { destination: ["Pickup and destination must be different"] },
+    });
+  }
 }
 
 // --- Passenger requests (Need a Ride)
@@ -141,9 +143,13 @@ async function loadRequest(id: string, options: { includeDeleted?: boolean } = {
 }
 
 export async function createRideRequest(userId: string, input: RequestInput, now = new Date()) {
+  if (await isUserInRiderMode(prisma, userId)) {
+    throw new AppError(403, "RIDER_MODE_ACTIVE", "Switch off Rider Mode to create a passenger ride request");
+  }
   assertCreationWindow("RIDE", input.startTime, now);
+  assertDistinctLocations(toPoint(input.pickup), toPoint(input.destination));
   await assertActiveSubArea(prisma, input.subAreaId);
-  const distance = await distanceFor(toPoint(input.pickup), toPoint(input.destination));
+  const fare = await calculateRideFare(toPoint(input.pickup), toPoint(input.destination), now);
 
   const activity = await runActivityTransaction(async (tx) => {
     await assertCreationLimits(tx, userId, now);
@@ -162,11 +168,11 @@ export async function createRideRequest(userId: string, input: RequestInput, now
             destinationAddress: input.destination.address,
             destinationLat: decimal(input.destination.lat),
             destinationLng: decimal(input.destination.lng),
-            offeredAmount: decimal(input.offeredAmount),
+            offeredAmount: decimal(fare.amount),
             passengerCount: input.passengerCount,
             notes: input.notes ?? null,
             subAreaId: input.subAreaId,
-            routeDistanceKm: distance,
+            routeDistanceKm: decimal(fare.distanceKm),
           },
         },
       },
@@ -182,8 +188,8 @@ export async function createRideRequest(userId: string, input: RequestInput, now
   return requestView(await loadRequest(activity.id), userId);
 }
 
-// Before acceptance the creator can change everything (CLAUDE.md 5.7). The
-// activity row is updated first and only while OPEN, so an accept that comes
+// Before acceptance the creator can change everything except the automatic fare.
+// The activity row is updated first and only while OPEN, so an accept that comes
 // in between makes the edit fail instead of changing an accepted ride.
 export async function updateRideRequest(userId: string, activityId: string, input: RequestEditInput, now = new Date()) {
   const current = await loadRequest(activityId);
@@ -195,8 +201,9 @@ export async function updateRideRequest(userId: string, activityId: string, inpu
   const r = current.rideRequest!;
   const pickup = input.pickup ?? { address: r.pickupAddress, lat: Number(r.pickupLat), lng: Number(r.pickupLng) };
   const destination = input.destination ?? { address: r.destinationAddress, lat: Number(r.destinationLat), lng: Number(r.destinationLng) };
+  assertDistinctLocations(toPoint(pickup), toPoint(destination));
   const moved = !!(input.pickup || input.destination);
-  const distance = moved ? await distanceFor(toPoint(pickup), toPoint(destination)) : undefined;
+  const fare = moved ? await calculateRideFare(toPoint(pickup), toPoint(destination), now) : undefined;
 
   const updated = await prisma.$transaction(async (tx) => {
     const claimed = await tx.activity.updateMany({
@@ -213,11 +220,10 @@ export async function updateRideRequest(userId: string, activityId: string, inpu
         destinationAddress: destination.address,
         destinationLat: decimal(destination.lat),
         destinationLng: decimal(destination.lng),
-        ...(input.offeredAmount !== undefined && { offeredAmount: decimal(input.offeredAmount) }),
+        ...(fare !== undefined && { offeredAmount: decimal(fare.amount), routeDistanceKm: decimal(fare.distanceKm) }),
         ...(input.passengerCount !== undefined && { passengerCount: input.passengerCount }),
         ...(input.notes !== undefined && { notes: input.notes }),
         ...(input.subAreaId && { subAreaId: input.subAreaId }),
-        ...(distance !== undefined && { routeDistanceKm: distance }),
       },
     });
     return tx.activity.findUniqueOrThrow({ where: { id: activityId }, select: engineActivitySelect });
@@ -227,13 +233,9 @@ export async function updateRideRequest(userId: string, activityId: string, inpu
   return requestView(await loadRequest(activityId), userId);
 }
 
-// Upgrade (CLAUDE.md 5.7): raise the offered amount of an OPEN request.
-export async function upgradeRideRequest(userId: string, activityId: string, offeredAmount: number, now = new Date()) {
-  const current = await loadRequest(activityId);
-  if (offeredAmount <= Number(current.rideRequest!.offeredAmount)) {
-    throw new AppError(400, "AMOUNT_NOT_HIGHER", "Choose a higher amount", { fields: { offeredAmount: ["Choose a higher amount"] } });
-  }
-  return updateRideRequest(userId, activityId, { offeredAmount }, now);
+// Manual fare upgrades/negotiation are disabled: fares are calculated automatically.
+export async function upgradeRideRequest(_userId: string, _activityId: string, _offeredAmount: number, _now = new Date()) {
+  throw new AppError(403, "FARE_NOT_EDITABLE", "Fares are calculated automatically and cannot be edited or negotiated");
 }
 
 // Only a Verified & Active Rider, with a vehicle that is theirs, approved and
@@ -266,8 +268,9 @@ export async function getRideRequest(viewerId: string, activityId: string, now =
     const otherId = viewerId === row.creatorId ? row.accepterId : row.creatorId;
     return { ...(await requestView(row, viewerId)), phone: await participantPhone(viewerId, otherId, row.status) };
   }
-  // Others see only open requests that have not started, never across a block
+  // Others: only Riders (Rider Mode ON) may view open passenger requests, never across a block
   if (row.status !== "OPEN" || row.startTime <= now) throw notFound();
+  if (!(await isUserInRiderMode(prisma, viewerId))) throw notFound();
   if (await isBlockedBetween(prisma, viewerId, row.creatorId)) throw notFound();
   return { ...(await requestView(row, viewerId)), phone: null };
 }
@@ -282,8 +285,9 @@ async function loadOffer(id: string) {
 
 export async function createRideOffer(riderId: string, input: OfferInput, now = new Date()) {
   assertCreationWindow("RIDE", input.departureTime, now);
+  assertDistinctLocations(toPoint(input.pickup), toPoint(input.destination));
   await assertActiveSubArea(prisma, input.subAreaId);
-  const distance = await distanceFor(toPoint(input.pickup), toPoint(input.destination));
+  const fare = await calculateRideFare(toPoint(input.pickup), toPoint(input.destination), now);
 
   const offer = await runActivityTransaction(async (tx) => {
     await assertCreationLimits(tx, riderId, now);
@@ -301,12 +305,12 @@ export async function createRideOffer(riderId: string, input: OfferInput, now = 
         destinationLat: decimal(input.destination.lat),
         destinationLng: decimal(input.destination.lng),
         departureTime: input.departureTime,
-        farePerSeat: decimal(input.farePerSeat),
+        farePerSeat: decimal(fare.amount),
         totalSeats: input.seats,
         seatsAvailable: input.seats,
         notes: input.notes ?? null,
         subAreaId: input.subAreaId ?? null,
-        routeDistanceKm: distance,
+        routeDistanceKm: decimal(fare.distanceKm),
       },
       select: { id: true, departureTime: true },
     });
@@ -334,11 +338,11 @@ function activeBookingsOf(tx: Tx, offerId: string) {
   });
 }
 
-const OFFER_FIELDS = ["pickup", "destination", "departureTime", "farePerSeat", "vehicleId", "notes", "subAreaId"] as const;
+const OFFER_FIELDS = ["pickup", "destination", "departureTime", "vehicleId", "notes", "subAreaId"] as const;
 
-// Before any booking everything can change. After the first active booking
-// the details are locked (CLAUDE.md 5.7); the rider may only raise the seat
-// count up to the vehicle's capacity (B3a Q3).
+// Before any booking everything can change except the automatic fare. After the
+// first active booking the details are locked (CLAUDE.md 5.7); the rider may
+// only raise the seat count up to the vehicle's capacity (B3a Q3).
 export async function updateRideOffer(riderId: string, offerId: string, input: OfferEditInput, now = new Date()) {
   if (input.departureTime) assertCreationWindow("RIDE", input.departureTime, now);
   if (input.subAreaId) await assertActiveSubArea(prisma, input.subAreaId);
@@ -347,7 +351,9 @@ export async function updateRideOffer(riderId: string, offerId: string, input: O
   const moved = !!(input.pickup || input.destination);
   const pickup = input.pickup ?? { address: before.pickupAddress, lat: Number(before.pickupLat), lng: Number(before.pickupLng) };
   const destination = input.destination ?? { address: before.destinationAddress, lat: Number(before.destinationLat), lng: Number(before.destinationLng) };
-  const distance = moved ? await distanceFor(toPoint(pickup), toPoint(destination)) : undefined;
+  assertDistinctLocations(toPoint(pickup), toPoint(destination));
+  const bookingsBefore = await prisma.rideBooking.count({ where: { rideOfferId: offerId, activity: { status: { in: [...ACTIVE_BOOKING] } } } });
+  const fare = moved && bookingsBefore === 0 ? await calculateRideFare(toPoint(pickup), toPoint(destination), now) : undefined;
 
   const result = await runActivityTransaction(async (tx) => {
     await lockUsers(tx, [riderId]);
@@ -393,10 +399,9 @@ export async function updateRideOffer(riderId: string, offerId: string, input: O
         destinationLat: decimal(destination.lat),
         destinationLng: decimal(destination.lng),
         ...(input.departureTime && { departureTime: input.departureTime }),
-        ...(input.farePerSeat !== undefined && { farePerSeat: decimal(input.farePerSeat) }),
+        ...(fare !== undefined && { farePerSeat: decimal(fare.amount), routeDistanceKm: decimal(fare.distanceKm) }),
         ...(input.notes !== undefined && { notes: input.notes }),
         ...(input.subAreaId !== undefined && { subAreaId: input.subAreaId }),
-        ...(distance !== undefined && { routeDistanceKm: distance }),
       },
     });
     return offer;
@@ -460,6 +465,9 @@ export async function cancelRideOffer(riderId: string, offerId: string, reason: 
 // companions up to the seats left. The booking is the confirmation; its
 // amount (fare per seat x seats) is fixed now (B3a addition 3).
 export async function bookRideOffer(passengerId: string, offerId: string, seats: number, now = new Date()) {
+  if (await isUserInRiderMode(prisma, passengerId)) {
+    throw new AppError(403, "RIDER_MODE_ACTIVE", "Switch off Rider Mode to book a ride as a passenger");
+  }
   const offer = await prisma.rideOffer.findUnique({ where: { id: offerId }, select: { riderId: true, departureTime: true, status: true } });
   if (!offer) throw notFound();
   if (offer.riderId === passengerId) throw new AppError(403, "OWN_ITEM", "You cannot book your own offer");
@@ -523,6 +531,7 @@ export async function getRideOffer(viewerId: string, offerId: string, now = new 
     const hasBooking = bookings.length > 0;
     const visible = row.status === "OPEN" || row.status === "FULL" ? row.departureTime > now : false;
     if (!hasBooking && !visible) throw notFound();
+    if (!hasBooking && (await isUserInRiderMode(prisma, viewerId))) throw notFound();
     if (!hasBooking && (await isBlockedBetween(prisma, viewerId, row.riderId))) throw notFound();
   }
   const views = await Promise.all(bookings.map(bookingView));
@@ -596,7 +605,7 @@ function matchesPlace(point: LatLng, lat: number | undefined, lng: number | unde
 }
 
 export async function listRides(viewerId: string, query: ListQuery, now = new Date()) {
-  const blocked = await blockedUserIds(prisma, viewerId);
+  const [blocked, riderMode] = await Promise.all([blockedUserIds(prisma, viewerId), isUserInRiderMode(prisma, viewerId)]);
   const pickupBox = query.pickupLat !== undefined && query.pickupLng !== undefined ? boundingBox({ lat: query.pickupLat, lng: query.pickupLng }, query.radiusKm) : null;
   const destinationBox =
     query.destinationLat !== undefined && query.destinationLng !== undefined ? boundingBox({ lat: query.destinationLat, lng: query.destinationLng }, query.radiusKm) : null;
@@ -606,8 +615,13 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
     matchesPlace(destination, query.destinationLat, query.destinationLng, query.radiusKm) &&
     matchesTime(start, query);
 
+  // Role-based request visibility:
+  // - Rider Mode ON: can only see Passenger-created requests (never other Riders' offers).
+  // - Rider Mode OFF (Passenger): can only see Rider-created offers (never other Passengers' requests).
+  const excludedCreators = [...new Set([...blocked, viewerId])];
+
   const requests: RequestRow[] =
-    query.type === "offers"
+    !riderMode || query.type === "offers"
       ? []
       : await prisma.activity.findMany({
           where: {
@@ -615,7 +629,7 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
             status: "OPEN",
             deletedAt: null,
             startTime: when,
-            ...(blocked.length > 0 && { creatorId: { notIn: blocked } }),
+            creatorId: { notIn: excludedCreators },
             rideRequest: {
               ...(query.subAreaId && { subAreaId: query.subAreaId }),
               ...inBox(pickupBox, "pickupLat", "pickupLng"),
@@ -628,7 +642,7 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
         });
 
   const offers: OfferRow[] =
-    query.type === "requests"
+    riderMode || query.type === "requests"
       ? []
       : await prisma.rideOffer.findMany({
           where: {
@@ -636,7 +650,7 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
             departureTime: when,
             // Only Active riders appear in matching (CLAUDE.md section 4)
             rider: { riderActive: true, accountStatus: "ACTIVE" },
-            ...(blocked.length > 0 && { riderId: { notIn: blocked } }),
+            riderId: { notIn: excludedCreators },
             ...(query.subAreaId && { subAreaId: query.subAreaId }),
             ...inBox(pickupBox, "pickupLat", "pickupLng"),
             ...inBox(destinationBox, "destinationLat", "destinationLng"),
@@ -666,6 +680,7 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
     items: await Promise.all(page.map((item) => (item.kind === "REQUEST" ? requestView(item.row as RequestRow, viewerId) : offerView(item.row as OfferRow, viewerId)))),
     page: query.page,
     hasMore: items.length > query.page * size,
+    mode: riderMode ? ("RIDER" as const) : ("PASSENGER" as const),
   };
 }
 
@@ -673,11 +688,13 @@ export async function listRides(viewerId: string, query: ListQuery, now = new Da
 export function rideConfig() {
   return {
     amount: rules.ride.amount,
+    defaultRatePerKm: rules.ride.defaultRatePerKm,
     passengers: rules.ride.passengers,
     notesMaxLength: rules.ride.notesMaxLength,
     searchRadiusKm: rules.ride.searchRadiusKm,
     defaultSearchRadiusKm: rules.ride.defaultSearchRadiusKm,
     startAllowedBeforeMinutes: rules.ride.startAllowedBefore / 60000,
+    autoCompleteAfterStartHours: rules.ride.autoCompleteAfterStart / 3600000,
     earliestFromNowMinutes: rules.creationWindow.earliestFromNow / 60000,
     latestFromNowHours: rules.creationWindow.rideLatestFromNow / 3600000,
     seats: rules.seats,

@@ -180,6 +180,7 @@ const query = (params: Record<string, string | number | undefined>) => {
 
 export type FareSettings = {
   current: number | null;
+  defaultRate?: number;
   history: { id: string; ratePerKm: number; effectiveFrom: string }[];
   limits: { min: number; max: number };
 };

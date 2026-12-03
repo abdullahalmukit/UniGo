@@ -25,6 +25,7 @@ const view = (activity: EngineActivity) => ({
   status: activity.status,
   subStatus: activity.subStatus,
   startTime: activity.startTime,
+  startedAt: activity.startedAt,
 });
 
 async function act(req: Request, action: ActivityAction, reason?: string) {
@@ -34,6 +35,10 @@ async function act(req: Request, action: ActivityAction, reason?: string) {
 
 activitiesRouter.post("/:id/start", async (req, res) => {
   res.json(await act(req, "START"));
+});
+
+activitiesRouter.post("/:id/end", async (req, res) => {
+  res.json(await act(req, "END_RIDE"));
 });
 
 activitiesRouter.post("/:id/request-completion", async (req, res) => {

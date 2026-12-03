@@ -14,9 +14,9 @@ export function ServiceRequestCard({ item }: { item: ServiceRequestCardItem }) {
   const featureMeta = {
     ride: {
       icon: Car,
-      label: t("activity.filters.ride"),
+      label: item.kind === "RIDE_OFFER" ? t("ride.kind.offer") : t("activity.filters.ride"),
       className: styles.badgeRide,
-      role: t("ride.role.rider", { defaultValue: "Passenger" }),
+      role: item.kind === "RIDE_OFFER" ? t("ride.role.rider") : t("ride.role.passenger"),
     },
     food: {
       icon: UtensilsCrossed,

@@ -3,6 +3,15 @@ import { dateOnly, dateOnlyString, dhakaDateString } from "../../utils/time.js";
 
 // Shared rules about a rider's state (B1 decisions 6-8).
 
+// True when the user is a verified rider with Rider Mode switched ON.
+export async function isUserInRiderMode(db: { user: Prisma.TransactionClient["user"] }, userId: string): Promise<boolean> {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { isVerifiedRider: true, riderActive: true },
+  });
+  return Boolean(user?.isVerifiedRider && user?.riderActive);
+}
+
 // The current licence expiry: the latest expiry among the rider's approved
 // applications (a re-verification must bring a later one). Null if none.
 export async function currentLicenceExpiry(db: Prisma.TransactionClient, userId: string) {

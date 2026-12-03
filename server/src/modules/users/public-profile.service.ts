@@ -6,6 +6,7 @@ import { postSelect } from "../carpool/carpool.views.js";
 import { dateOnly, dhakaDateString } from "../../utils/time.js";
 import { toPublicVehicle } from "../vehicles/vehicles.js";
 import { listUserReviews } from "../reviews/reviews.service.js";
+import { isUserInRiderMode } from "../riders/rider-status.js";
 import { isBlockedBetween } from "./blocks.service.js";
 import { userStats } from "./stats.service.js";
 import { photoLink } from "./photo.js";
@@ -40,15 +41,22 @@ export async function getPublicProfile(viewerId: string, userId: string, now = n
   if (!user || user.accountStatus === "BANNED") throw notFound();
   if (viewerId !== userId && (await isBlockedBetween(prisma, viewerId, userId))) throw notFound();
 
-  // Open requests and offers only, as on the Ride page (offers of Active riders)
+  const isSelf = viewerId === userId;
+  const viewerRiderMode = isSelf ? null : await isUserInRiderMode(prisma, viewerId);
+  const showRequests = isSelf || viewerRiderMode === true;
+  const showOffers = (isSelf || viewerRiderMode === false) && user.riderActive;
+
+  // Open requests and offers filtered by the viewer's role mode
   const [requests, offers] = await Promise.all([
-    prisma.activity.findMany({
-      where: { type: "RIDE_REQUEST", creatorId: userId, status: "OPEN", deletedAt: null, startTime: { gt: now } },
-      orderBy: { startTime: "asc" },
-      take: 20,
-      select: requestSelect,
-    }),
-    user.riderActive
+    showRequests
+      ? prisma.activity.findMany({
+          where: { type: "RIDE_REQUEST", creatorId: userId, status: "OPEN", deletedAt: null, startTime: { gt: now } },
+          orderBy: { startTime: "asc" },
+          take: 20,
+          select: requestSelect,
+        })
+      : Promise.resolve([]),
+    showOffers
       ? prisma.rideOffer.findMany({
           where: { riderId: userId, status: "OPEN", departureTime: { gt: now } },
           orderBy: { departureTime: "asc" },

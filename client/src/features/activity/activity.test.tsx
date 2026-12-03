@@ -90,19 +90,31 @@ beforeEach(() => {
 });
 
 describe("Activity (proposal 12.2)", () => {
-  it("shows an accepted ride with the other person's phone, Call and the status actions", async () => {
-    feedApi.listActivity.mockResolvedValue({ items: [item()], page: 1, hasMore: false });
+  it("shows an accepted ride with the other person's phone, Call and Rider-only status actions", async () => {
+    feedApi.listActivity.mockResolvedValue({
+      items: [
+        item({ id: "r-pass", role: "REQUESTED", payment: null }),
+        item({ id: "r-rider", role: "ACCEPTED", time: new Date(Date.now() + 10 * 60_000).toISOString(), payment: null }),
+      ],
+      page: 1,
+      hasMore: false,
+    });
     renderAt("/activity");
 
-    const card = (await screen.findByText("Campus gate", {}, LAZY)).closest("article")!;
-    expect(within(card).getByText("Accepted")).toBeInTheDocument();
-    expect(within(card).getByText("+8801711000000")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Call +8801711000000" })).toHaveAttribute("href", "tel:+8801711000000");
-    expect(within(card).getByRole("button", { name: "Start Ride" })).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "Cancel ride" })).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/inbox/c1");
-    expect(within(card).getByRole("link", { name: "View details" })).toHaveAttribute("href", "/ride/requests/r1");
-    expect(within(card).getByRole("link", { name: /Open Karim Rider's profile/ })).toHaveAttribute("href", "/u/rider-1");
+    const passCard = (await screen.findAllByText("Campus gate", {}, LAZY))[0].closest("article")!;
+    expect(within(passCard).getByText("Accepted")).toBeInTheDocument();
+    expect(within(passCard).getByText("+8801711000000")).toBeInTheDocument();
+    expect(within(passCard).getByRole("link", { name: "Call +8801711000000" })).toHaveAttribute("href", "tel:+8801711000000");
+    // Passenger cannot start the ride
+    expect(within(passCard).queryByRole("button", { name: "Start Ride" })).not.toBeInTheDocument();
+    expect(within(passCard).getByRole("button", { name: "Cancel ride" })).toBeInTheDocument();
+    expect(within(passCard).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/inbox/c1");
+    expect(within(passCard).getByRole("link", { name: "View details" })).toHaveAttribute("href", "/ride/requests/r-pass");
+    expect(within(passCard).getByRole("link", { name: /Open Karim Rider's profile/ })).toHaveAttribute("href", "/u/rider-1");
+
+    // Rider sees Start Ride when within the eligible start window
+    const riderCard = screen.getAllByText("Campus gate")[1].closest("article")!;
+    expect(within(riderCard).getByRole("button", { name: "Start Ride" })).toBeInTheDocument();
   });
 
   it("sends the chosen feature, role and tab to the server", async () => {

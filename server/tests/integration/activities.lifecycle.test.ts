@@ -11,39 +11,52 @@ import { api, bearer } from "./helpers.js";
 const post = (path: string, token: string, body: object = {}) => api().post(`/api/activities${path}`).set(bearer(token)).send(body);
 
 describe("lifecycle endpoints", () => {
-  it("runs a ride from start to two-step completion", async () => {
+  it("runs a ride from rider-only start through verified payment to End Ride", async () => {
     const [passenger, rider] = await Promise.all([verifiedUser(), verifiedUser()]);
-    // Start Ride is allowed from 30 minutes before the start (B3a Q4)
+    // Start Ride is allowed from 30 minutes before the start (B3a Q4), Rider only
     const ride = await createActivity({ type: "RIDE_REQUEST", creatorId: passenger.id, accepterId: rider.id, status: "ACCEPTED", subStatus: "RIDE_CONFIRMED", startTime: fromNow(20 * MINUTE) });
+    await prisma.paymentRecord.create({ data: { activityId: ride.id, amount: 120, payeeId: rider.id } });
     const events: ActivityTransitionEvent[] = [];
     const stop = onActivityTransition((event) => events.push(event));
 
-    expect((await post(`/${ride.id}/start`, passenger.accessToken)).body.activity).toMatchObject({ status: "IN_PROGRESS", subStatus: "RIDE_CONFIRMED" });
-    expect((await post(`/${ride.id}/request-completion`, passenger.accessToken)).body.activity.subStatus).toBe("COMPLETION_REQUESTED");
-    expect([...scheduledJobs.values()].map((job) => job.name)).toEqual(["activity-auto-complete"]);
+    // Passenger cannot start
+    const byPassenger = await post(`/${ride.id}/start`, passenger.accessToken);
+    expect(byPassenger.status).toBe(403);
+    expect(byPassenger.body.error.code).toBe("ACTION_NOT_ALLOWED");
 
-    // Nobody finalises completion alone
-    const own = await post(`/${ride.id}/confirm-completion`, passenger.accessToken);
-    expect(own.status).toBe(403);
-    expect(own.body.error.code).toBe("ACTION_NOT_ALLOWED");
+    expect((await post(`/${ride.id}/start`, rider.accessToken)).body.activity).toMatchObject({ status: "IN_PROGRESS", subStatus: "RIDE_CONFIRMED" });
+    expect([...scheduledJobs.values()].map((job) => job.name)).toContain("activity-auto-complete");
 
-    const confirmed = await post(`/${ride.id}/confirm-completion`, rider.accessToken);
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.body.activity.status).toBe("COMPLETED");
+    // Duplicate start rejected
+    expect((await post(`/${ride.id}/start`, rider.accessToken)).body.error.code).toBe("INVALID_TRANSITION");
+
+    // Cannot end ride before payment is PAID
+    const unpaidEnd = await post(`/${ride.id}/end`, rider.accessToken);
+    expect(unpaidEnd.status).toBe(409);
+    expect(unpaidEnd.body.error.code).toBe("PAYMENT_REQUIRED");
+
+    await api().patch(`/api/activities/${ride.id}/payment`).set(bearer(passenger.accessToken)).send({ method: "CASH" });
+    await api().post(`/api/activities/${ride.id}/payment/paid`).set(bearer(rider.accessToken));
+
+    // Passenger cannot end ride
+    expect((await post(`/${ride.id}/end`, passenger.accessToken)).body.error.code).toBe("ACTION_NOT_ALLOWED");
+
+    const ended = await post(`/${ride.id}/end`, rider.accessToken);
+    expect(ended.status).toBe(200);
+    expect(ended.body.activity.status).toBe("COMPLETED");
     // Only the B3b-2 job that publishes the blind reviews after 7 days
     expect([...scheduledJobs.values()].map((job) => job.name)).toEqual(["review-publish"]);
     stop();
 
     const stored = await storedActivity(ride.id);
-    expect(stored).toMatchObject({ completionRequestedById: passenger.id, closureReason: null, autoClosedAt: null });
+    expect(stored).toMatchObject({ closureReason: null, autoClosedAt: null });
     expect(stored.startedAt).toBeInstanceOf(Date);
     expect(stored.completedAt).toBeInstanceOf(Date);
     expect((await historyOf(ride.id)).map((row) => [row.toStatus, row.toSubStatus, row.actorId])).toEqual([
-      ["IN_PROGRESS", "RIDE_CONFIRMED", passenger.id],
-      ["IN_PROGRESS", "COMPLETION_REQUESTED", passenger.id],
-      ["COMPLETED", "COMPLETION_REQUESTED", rider.id],
+      ["IN_PROGRESS", "RIDE_CONFIRMED", rider.id],
+      ["COMPLETED", "RIDE_CONFIRMED", rider.id],
     ]);
-    expect(events.map((event) => event.action)).toEqual(["START", "REQUEST_COMPLETION", "CONFIRM_COMPLETION"]);
+    expect(events.map((event) => event.action)).toEqual(["START", "END_RIDE"]);
   });
 
   it("refuses non-participants and the wrong side, per feature", async () => {

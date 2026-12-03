@@ -12,7 +12,7 @@ import styles from "./extras.module.css";
 // The payment record of an accepted activity (proposal 16, B3b-2). UniGo
 // never takes a payment: either person picks how it is paid, and only the
 // person who receives the money marks it paid (final).
-export function PaymentCard({ activityId }: { activityId: string }) {
+export function PaymentCard({ activityId, onChanged }: { activityId: string; onChanged?: (payment: Payment) => void }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
   const [payment, setPayment] = useState<Payment | null>(null);
@@ -28,7 +28,7 @@ export function PaymentCard({ activityId }: { activityId: string }) {
   }, [activityId]);
   useEffect(load, [load]);
 
-  if (!payment) return null;
+  if (!payment || payment.available === false) return null;
 
   const isPayer = payment.payee === "OTHER";
   const isPayee = payment.payee === "ME";
@@ -36,7 +36,9 @@ export function PaymentCard({ activityId }: { activityId: string }) {
   const choose = async (method: (typeof PAYMENT_METHODS)[number]) => {
     setBusy(true);
     try {
-      setPayment(await setPaymentMethod(activityId, method));
+      const updated = await setPaymentMethod(activityId, method);
+      setPayment(updated);
+      onChanged?.(updated);
       setPayerNotified(false); // reset if they change method
     } catch (failure) {
       toast.show(formErrors(failure, t).form ?? t("errors.generic"), "error");
@@ -141,8 +143,10 @@ export function PaymentCard({ activityId }: { activityId: string }) {
         onClose={() => setConfirm(false)}
         confirmLabel={t("payment.markPaid")}
         onConfirm={async () => {
-          setPayment(await markPaid(activityId));
+          const updated = await markPaid(activityId);
+          setPayment(updated);
           setConfirm(false);
+          onChanged?.(updated);
           toast.show(t("payment.marked"));
         }}
       >

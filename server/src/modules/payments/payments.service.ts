@@ -52,7 +52,21 @@ const notFound = () => new AppError(404, "PAYMENT_NOT_FOUND", "There is no payme
 // PAID can be marked after acceptance in any status except CANCELLED (B3b-2).
 const PAYABLE: readonly ActivityStatus[] = ["ACCEPTED", "IN_PROGRESS", "DISPUTED", "COMPLETED", "NOT_MARKED"];
 
-type PaymentActivity = { type: ActivityType; status: ActivityStatus; subStatus: ActivitySubStatus | null };
+type PaymentActivity = { type: ActivityType; status: ActivityStatus; subStatus: ActivitySubStatus | null; startedAt?: Date | null };
+
+const isRide = (type: ActivityType) => type === "RIDE_REQUEST" || type === "RIDE_BOOKING";
+
+// Rides only become payable once the Rider actually starts the ride (IN_PROGRESS).
+// Rides still in ACCEPTED, EXPIRED, NOT_MARKED, or CANCELLED before starting must
+// never trigger payment actions or prompts.
+function hasRideStarted(activity: PaymentActivity) {
+  if (!isRide(activity.type)) return true;
+  if (activity.status === "ACCEPTED" || activity.status === "OPEN" || activity.status === "EXPIRED" || activity.status === "NOT_MARKED") {
+    return false;
+  }
+  if (activity.status === "CANCELLED") return activity.startedAt !== null && activity.startedAt !== undefined;
+  return true;
+}
 
 // B4 (Q3): food is payable from ORDER_CONFIRMED on (students often pay by
 // bKash before the food is bought). The sub-status is empty only before the
@@ -64,6 +78,7 @@ type PaymentActivity = { type: ActivityType; status: ActivityStatus; subStatus: 
 // being asked to pay before the work is done.
 function isPayable(activity: PaymentActivity) {
   if (!PAYABLE.includes(activity.status)) return false;
+  if (isRide(activity.type)) return hasRideStarted(activity);
   if (activity.type === "FOOD") return activity.subStatus !== null || activity.status === "COMPLETED";
   if (activity.type === "SERVICE") {
     if (activity.status === "COMPLETED" || activity.status === "NOT_MARKED" || activity.status === "DISPUTED") return true;
@@ -89,7 +104,7 @@ async function load(userId: string, activityId: string) {
       payeeId: true,
       foodCost: true,
       deliveryCharge: true,
-      activity: { select: { type: true, status: true, subStatus: true, creatorId: true, accepterId: true } },
+      activity: { select: { type: true, status: true, subStatus: true, startedAt: true, creatorId: true, accepterId: true } },
     },
   });
   if (!record) throw notFound();
@@ -106,7 +121,10 @@ export function paymentView(
 ) {
   const isPayee = record.payeeId === viewerId;
   const isFood = record.activity.type === "FOOD";
+  const startedForRide = hasRideStarted(record.activity);
+  const available = record.status === "PAID" || (startedForRide && (!isRide(record.activity.type) || record.activity.status !== "CANCELLED"));
   return {
+    available,
     amount: Number(record.amount),
     // B4: food cost and delivery charge, separately (proposal 16)
     foodCost: record.foodCost === null ? null : Number(record.foodCost),
@@ -117,7 +135,7 @@ export function paymentView(
     // "ME": the viewer receives the money; "OTHER": the viewer pays
     payee: isPayee ? ("ME" as const) : ("OTHER" as const),
     // B4: for food the method is part of the order details both confirm
-    canChooseMethod: !isFood && record.status === "UNPAID" && record.activity.status !== "CANCELLED",
+    canChooseMethod: !isFood && record.status === "UNPAID" && record.activity.status !== "CANCELLED" && startedForRide,
     // Only the payee (receiver) can mark payment as received — this is the final confirmation.
     canMarkPaid: isPayee && record.status === "UNPAID" && record.method !== null && isPayable(record.activity),
   };
@@ -127,13 +145,16 @@ export async function getPayment(userId: string, activityId: string) {
   return paymentView(await load(userId, activityId), userId);
 }
 
-// Either participant, while UNPAID.
+// Either participant, while UNPAID (and after ride start for rides).
 export async function setPaymentMethod(userId: string, activityId: string, method: PaymentMethod) {
   const record = await load(userId, activityId);
   if (record.activity.type === "FOOD") {
     throw new AppError(409, "USE_ORDER_DETAILS", "For food delivery, choose the payment method in the order details");
   }
   if (record.activity.status === "CANCELLED") throw new AppError(409, "PAYMENT_NOT_DUE", "This activity was cancelled");
+  if (!hasRideStarted(record.activity)) {
+    throw new AppError(409, "PAYMENT_NOT_DUE", "Payment is available only after the ride starts");
+  }
   const updated = await prisma.paymentRecord.updateMany({ where: { id: record.id, status: "UNPAID" }, data: { method } });
   if (updated.count === 0) throw new AppError(409, "PAYMENT_ALREADY_PAID", "This payment is already marked paid");
   return getPayment(userId, activityId);

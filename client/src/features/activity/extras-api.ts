@@ -7,6 +7,7 @@ export type PaymentMethod = "CASH" | "BKASH" | "NAGAD";
 export const PAYMENT_METHODS: PaymentMethod[] = ["CASH", "BKASH", "NAGAD"];
 
 export type Payment = {
+  available?: boolean;
   amount: number;
   // B4: food cost and delivery charge, separately (null for other features)
   foodCost?: number | null;

@@ -4,20 +4,18 @@ import { rules } from "../../config/rules.js";
 // Ride Sharing input (proposal section 8). Time rules, seats and permissions
 // are checked in the service; these only check shape and ranges.
 
-const { amount, passengers, notesMaxLength, addressMaxLength } = rules.ride;
+const { passengers, notesMaxLength, addressMaxLength } = rules.ride;
 
-const point = z.object({
-  address: z.string().trim().min(1, "Choose a place").max(addressMaxLength),
-  lat: z.number().min(-90).max(90),
-  lng: z.number().min(-180).max(180),
-});
+const point = z
+  .object({
+    address: z.string().trim().min(1, "Choose a place").max(addressMaxLength),
+    lat: z.number().finite().min(-90).max(90),
+    lng: z.number().finite().min(-180).max(180),
+  })
+  .refine((p) => !(p.lat === 0 && p.lng === 0), "Choose a valid location on the map");
 
-// Whole taka or paisa; stored with 2 decimals
-const money = z.coerce
-  .number()
-  .min(amount.min, `At least ${amount.min}`)
-  .max(amount.max, `At most ${amount.max}`)
-  .transform((value) => Math.round(value * 100) / 100);
+const distinctPoints = (v: { pickup?: { lat: number; lng: number }; destination?: { lat: number; lng: number } }) =>
+  !v.pickup || !v.destination || Math.abs(v.pickup.lat - v.destination.lat) > 1e-5 || Math.abs(v.pickup.lng - v.destination.lng) > 1e-5;
 
 const notes = z
   .string()
@@ -30,35 +28,47 @@ const time = z.iso.datetime({ offset: true }).transform((value) => new Date(valu
 const id = z.uuid();
 const seatCount = z.coerce.number().int().min(passengers.min).max(passengers.max);
 
-export const requestSchema = z.object({
+const requestBase = z.object({
   pickup: point,
   destination: point,
   startTime: time,
-  offeredAmount: money,
   passengerCount: seatCount,
   notes,
   subAreaId: id,
 });
+
+export const requestSchema = requestBase.refine(distinctPoints, {
+  message: "Pickup and destination must be different",
+  path: ["destination"],
+});
 export type RequestInput = z.infer<typeof requestSchema>;
 
-export const requestEditSchema = requestSchema.partial();
+export const requestEditSchema = requestBase.partial().refine(distinctPoints, {
+  message: "Pickup and destination must be different",
+  path: ["destination"],
+});
 export type RequestEditInput = z.infer<typeof requestEditSchema>;
 
-export const upgradeSchema = z.object({ offeredAmount: money });
-
-export const offerSchema = z.object({
+const offerBase = z.object({
   pickup: point,
   destination: point,
   departureTime: time,
-  farePerSeat: money,
   vehicleId: id,
   seats: seatCount,
   notes,
   subAreaId: id.nullish(),
 });
+
+export const offerSchema = offerBase.refine(distinctPoints, {
+  message: "Pickup and destination must be different",
+  path: ["destination"],
+});
 export type OfferInput = z.infer<typeof offerSchema>;
 
-export const offerEditSchema = offerSchema.partial();
+export const offerEditSchema = offerBase.partial().refine(distinctPoints, {
+  message: "Pickup and destination must be different",
+  path: ["destination"],
+});
 export type OfferEditInput = z.infer<typeof offerEditSchema>;
 
 export const acceptSchema = z.object({ vehicleId: id });

@@ -108,6 +108,24 @@ describe("auto-complete job", () => {
     expect(await storedActivity(item.id)).toMatchObject({ status: "COMPLETED", closureReason: "AUTO_COMPLETED" });
   });
 
+  it("auto-completes an IN_PROGRESS ride past autoCompleteAfterStart without marking UNPAID payment as PAID", async () => {
+    const [passenger, rider] = await Promise.all([verifiedUser(), verifiedUser()]);
+    const startedRide = await createActivity({
+      type: "RIDE_REQUEST",
+      creatorId: passenger.id,
+      accepterId: rider.id,
+      status: "IN_PROGRESS",
+      subStatus: "RIDE_CONFIRMED",
+      startTime: fromNow(-7 * HOUR),
+    });
+    await prisma.activity.update({ where: { id: startedRide.id }, data: { startedAt: fromNow(-rules.ride.autoCompleteAfterStart - MINUTE) } });
+    await prisma.paymentRecord.create({ data: { activityId: startedRide.id, amount: 120, method: "CASH", payeeId: rider.id } });
+
+    expect(await twice(() => runAutoCompleteJob(startedRide.id))).toEqual([true, false]);
+    expect(await storedActivity(startedRide.id)).toMatchObject({ status: "COMPLETED", closureReason: "AUTO_COMPLETED" });
+    expect((await prisma.paymentRecord.findUniqueOrThrow({ where: { activityId: startedRide.id } })).status).toBe("UNPAID");
+  });
+
   it("does not complete a disputed activity or one asked less than 24 hours ago", async () => {
     const [user, other] = await Promise.all([verifiedUser(), verifiedUser()]);
     const disputed = await createActivity({ creatorId: user.id, accepterId: other.id, status: "DISPUTED", subStatus: "COMPLETION_REQUESTED", completionRequestedAt: fromNow(-30 * HOUR) });

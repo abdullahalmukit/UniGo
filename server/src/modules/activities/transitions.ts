@@ -19,6 +19,7 @@ export type ActivityAction =
   | "DELIVER_SERVICE"
   | "REQUEST_COMPLETION"
   | "CONFIRM_COMPLETION"
+  | "END_RIDE"
   | "DISPUTE"
   | "CANCEL"
   | "DELETE"
@@ -108,9 +109,12 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { action: "ACCEPT", types: ["RIDE_REQUEST"], from: [{ status: "OPEN", subStatus: [null] }], to: { status: "ACCEPTED", subStatus: "RIDE_CONFIRMED" }, by: ["NON_CREATOR"] },
   { action: "ACCEPT", types: ["FOOD", "SERVICE"], from: [{ status: "OPEN", subStatus: [null] }], to: { status: "ACCEPTED", subStatus: null }, by: ["NON_CREATOR"] },
 
-  // --- Starting. Ride: either participant (8.6). Service: the accepter (11.3).
+  // --- Starting.
+  // Ride: ONLY the Rider (ACCEPTER on RIDE_REQUEST, CREATOR on RIDE_BOOKING).
+  // Service: the accepter (11.3).
   // Food has no Start: it reaches IN_PROGRESS only through COLLECT_FOOD (10.3).
-  { action: "START", types: RIDE, from: [{ status: "ACCEPTED", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "IN_PROGRESS" }, by: ["EITHER"] },
+  { action: "START", types: ["RIDE_REQUEST"], from: [{ status: "ACCEPTED", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "IN_PROGRESS" }, by: ["ACCEPTER"] },
+  { action: "START", types: ["RIDE_BOOKING"], from: [{ status: "ACCEPTED", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "IN_PROGRESS" }, by: ["CREATOR"] },
   { action: "START", types: ["SERVICE"], from: [{ status: "ACCEPTED", subStatus: [null] }], to: { status: "IN_PROGRESS" }, by: ["ACCEPTER"] },
 
   // --- Food steps. B4 calls CONFIRM_ORDER once both have confirmed the order
@@ -142,13 +146,17 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   // Service layer also marks the payment record PAID in the same transaction.
   { action: "CONFIRM_PAYMENT_RECEIVED", types: ["SERVICE"], from: [{ status: "ACCEPTED", subStatus: ["PAYMENT_SENT"] }], to: { status: "IN_PROGRESS", subStatus: null }, by: ["ACCEPTER"] },
 
+  // --- Ending a ride (Rider only, requires verified PAID paymentRecord in engine.ts).
+  { action: "END_RIDE", types: ["RIDE_REQUEST"], from: [{ status: "IN_PROGRESS", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "COMPLETED" }, by: ["ACCEPTER"] },
+  { action: "END_RIDE", types: ["RIDE_BOOKING"], from: [{ status: "IN_PROGRESS", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "COMPLETED" }, by: ["CREATOR"] },
+
   // --- Two-step completion (5.3), only once started (12.2)
-  { action: "REQUEST_COMPLETION", types: RIDE, from: [{ status: "IN_PROGRESS", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "IN_PROGRESS", subStatus: "COMPLETION_REQUESTED" }, by: ["EITHER"] },
   { action: "REQUEST_COMPLETION", types: ["FOOD"], from: [{ status: "IN_PROGRESS", subStatus: ["FOOD_COLLECTED"] }], to: { status: "IN_PROGRESS", subStatus: "COMPLETION_REQUESTED" }, by: ["EITHER"] },
   // The service accepter asks through DELIVER_SERVICE, so SERVICE_DELIVERED is recorded.
   { action: "REQUEST_COMPLETION", types: ["SERVICE"], from: [{ status: "IN_PROGRESS", subStatus: [null] }], to: { status: "IN_PROGRESS", subStatus: "COMPLETION_REQUESTED" }, by: ["CREATOR"] },
   { action: "CONFIRM_COMPLETION", types: TWO_STEP_TYPES, from: [{ status: "IN_PROGRESS", subStatus: ["COMPLETION_REQUESTED"] }], to: { status: "COMPLETED" }, by: ["OTHER_PARTICIPANT"] },
   { action: "AUTO_COMPLETE", types: TWO_STEP_TYPES, from: [{ status: "IN_PROGRESS", subStatus: ["COMPLETION_REQUESTED"] }], to: { status: "COMPLETED" }, by: ["SYSTEM"], closure: "AUTO_COMPLETED" },
+  { action: "AUTO_COMPLETE", types: RIDE, from: [{ status: "IN_PROGRESS", subStatus: ["RIDE_CONFIRMED"] }], to: { status: "COMPLETED" }, by: ["SYSTEM"], closure: "AUTO_COMPLETED" },
 
   // --- Disputes and complaints (B2a decision 9): from ACCEPTED or IN_PROGRESS.
   // A complaint on a terminal activity does not change its status, so no

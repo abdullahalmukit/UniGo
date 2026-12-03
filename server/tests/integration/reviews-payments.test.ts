@@ -20,8 +20,9 @@ async function completedRide() {
   await api().post(`/api/rides/requests/${request.id}/accept`).set(bearer(rider.accessToken)).send({ vehicleId: rider.vehicle.id });
   await prisma.activity.update({ where: { id: request.id }, data: { startTime: fromNow(10 * MINUTE) } });
   await api().post(`/api/activities/${request.id}/start`).set(bearer(rider.accessToken));
-  await api().post(`/api/activities/${request.id}/request-completion`).set(bearer(rider.accessToken));
-  const done = await api().post(`/api/activities/${request.id}/confirm-completion`).set(bearer(passenger.accessToken));
+  await api().patch(`/api/activities/${request.id}/payment`).set(bearer(passenger.accessToken)).send({ method: "CASH" });
+  await api().post(`/api/activities/${request.id}/payment/paid`).set(bearer(rider.accessToken));
+  const done = await api().post(`/api/activities/${request.id}/end`).set(bearer(rider.accessToken));
   expect(done.body.activity.status).toBe("COMPLETED");
   return { passenger, rider, id: request.id as string };
 }
@@ -169,29 +170,36 @@ describe("profile stats and badges (proposal 15.2)", () => {
 });
 
 describe("payment records (proposal 16)", () => {
-  it("is created on acceptance with the request's amount, the rider receiving it", async () => {
+  it("stays unavailable before ride starts, then unlocks on start with the request amount", async () => {
     const area = await subArea();
     const passenger = await verifiedUser();
     const rider = await activeRider();
-    const request = (await postRequest(passenger.accessToken, requestBody(area.id, { offeredAmount: 175 }))).body.request;
+    const request = (await postRequest(passenger.accessToken, requestBody(area.id))).body.request;
     await api().post(`/api/rides/requests/${request.id}/accept`).set(bearer(rider.accessToken)).send({ vehicleId: rider.vehicle.id });
 
-    const forPassenger = (await api().get(`/api/activities/${request.id}/payment`).set(bearer(passenger.accessToken))).body.payment;
-    expect(forPassenger).toMatchObject({ amount: 175, method: null, status: "UNPAID", payee: "OTHER", canMarkPaid: false });
-    expect((await api().get(`/api/activities/${request.id}/payment`).set(bearer(rider.accessToken))).body.payment.payee).toBe("ME");
+    // Before start: available is false and payment cannot be mutated
+    const beforeStart = (await api().get(`/api/activities/${request.id}/payment`).set(bearer(passenger.accessToken))).body.payment;
+    expect(beforeStart).toMatchObject({ available: false, amount: request.offeredAmount, method: null, status: "UNPAID", payee: "OTHER", canChooseMethod: false, canMarkPaid: false });
+    expect((await api().patch(`/api/activities/${request.id}/payment`).set(bearer(passenger.accessToken)).send({ method: "CASH" })).body.error.code).toBe("PAYMENT_NOT_DUE");
+
+    // Start ride as rider -> unlocks payment
+    await prisma.activity.update({ where: { id: request.id }, data: { startTime: fromNow(10 * MINUTE) } });
+    expect((await api().post(`/api/activities/${request.id}/start`).set(bearer(rider.accessToken))).status).toBe(200);
+    expect((await api().get(`/api/activities/${request.id}/payment`).set(bearer(rider.accessToken))).body.payment).toMatchObject({ available: true, payee: "ME", canChooseMethod: true });
   });
 
-  it("uses the booking amount for offers and lets only the receiver mark it paid, after a method is chosen", async () => {
+  it("uses the booking amount for offers and lets only the receiver mark it paid after ride starts", async () => {
     const rider = await activeRider();
-    const offer = (await postOffer(rider.accessToken, offerBody(rider.vehicle.id))).body.offer;
+    const offer = (await postOffer(rider.accessToken, offerBody(rider.vehicle.id, { departureTime: fromNow(20 * MINUTE).toISOString() }))).body.offer;
     const passenger = await verifiedUser();
     const booking = (await book(passenger.accessToken, offer.id, 2)).body.booking;
     const path = `/api/activities/${booking.activityId}/payment`;
 
-    expect((await api().get(path).set(bearer(rider.accessToken))).body.payment).toMatchObject({ amount: 160, payee: "ME", canMarkPaid: false });
+    expect((await api().post(`/api/activities/${booking.activityId}/start`).set(bearer(rider.accessToken))).status).toBe(200);
+    expect((await api().get(path).set(bearer(rider.accessToken))).body.payment).toMatchObject({ available: true, amount: 156, payee: "ME", canMarkPaid: false });
     expect((await api().post(`${path}/paid`).set(bearer(rider.accessToken))).body.error.code).toBe("PAYMENT_METHOD_REQUIRED");
     expect((await api().patch(path).set(bearer(passenger.accessToken)).send({ method: "PAYPAL" })).status).toBe(400);
-    expect((await api().patch(path).set(bearer(passenger.accessToken)).send({ method: "BKASH" })).body.payment.method).toBe("BKASH");
+    expect((await api().patch(path).set(bearer(passenger.accessToken)).send({ method: "BKASH" })).body.payment).toMatchObject({ method: "BKASH", status: "UNPAID" });
     expect((await api().post(`${path}/paid`).set(bearer(passenger.accessToken))).body.error.code).toBe("NOT_PAYEE");
     expect((await api().get(path).set(bearer((await verifiedUser()).accessToken))).status).toBe(403);
 
@@ -202,16 +210,16 @@ describe("payment records (proposal 16)", () => {
 
     // Rider Dashboard: earnings are the PAID payments received
     const dashboard = await api().get("/api/rider/dashboard").set(bearer(rider.accessToken));
-    expect(dashboard.body).toMatchObject({ totalRides: 1, accepted: 1, completed: 0, cancelled: 0, earnings: 160, activeCarpoolContracts: 0 });
+    expect(dashboard.body).toMatchObject({ totalRides: 1, accepted: 0, completed: 0, cancelled: 0, earnings: 156, activeCarpoolContracts: 0 });
   });
 
-  it("cannot be marked paid for a cancelled ride", async () => {
+  it("cannot be paid when cancelled before starting", async () => {
     const rider = await activeRider();
     const offer = (await postOffer(rider.accessToken, offerBody(rider.vehicle.id))).body.offer;
     const passenger = await verifiedUser();
     const booking = (await book(passenger.accessToken, offer.id)).body.booking;
-    await api().patch(`/api/activities/${booking.activityId}/payment`).set(bearer(rider.accessToken)).send({ method: "CASH" });
     await api().post(`/api/activities/${booking.activityId}/cancel`).set(bearer(passenger.accessToken)).send({ reason: "Plans changed" });
+    expect((await api().patch(`/api/activities/${booking.activityId}/payment`).set(bearer(rider.accessToken)).send({ method: "CASH" })).body.error.code).toBe("PAYMENT_NOT_DUE");
     expect((await api().post(`/api/activities/${booking.activityId}/payment/paid`).set(bearer(rider.accessToken))).body.error.code).toBe("PAYMENT_NOT_DUE");
   });
 });

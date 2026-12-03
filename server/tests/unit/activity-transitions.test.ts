@@ -119,12 +119,22 @@ describe("transition table", () => {
 });
 
 describe("per-feature permissions (B2a decision 4)", () => {
-  it("lets either ride participant start a ride", () => {
-    for (const type of ["RIDE_REQUEST", "RIDE_BOOKING"] as const) {
-      const ride = subject(type, "ACCEPTED", "RIDE_CONFIRMED");
-      expect(errorCode(() => checkTransition(ride, "START", user(CREATOR)))).toBe("OK");
-      expect(errorCode(() => checkTransition(ride, "START", user(ACCEPTER)))).toBe("OK");
-    }
+  it("lets only the rider start and end a ride", () => {
+    // RIDE_REQUEST: creator is passenger, accepter is rider
+    const reqAccepted = subject("RIDE_REQUEST", "ACCEPTED", "RIDE_CONFIRMED");
+    expect(errorCode(() => checkTransition(reqAccepted, "START", user(ACCEPTER)))).toBe("OK");
+    expect(errorCode(() => checkTransition(reqAccepted, "START", user(CREATOR)))).toBe("ACTION_NOT_ALLOWED");
+    const reqProgress = subject("RIDE_REQUEST", "IN_PROGRESS", "RIDE_CONFIRMED");
+    expect(errorCode(() => checkTransition(reqProgress, "END_RIDE", user(ACCEPTER)))).toBe("OK");
+    expect(errorCode(() => checkTransition(reqProgress, "END_RIDE", user(CREATOR)))).toBe("ACTION_NOT_ALLOWED");
+
+    // RIDE_BOOKING: creator is rider, accepter is passenger
+    const bookAccepted = subject("RIDE_BOOKING", "ACCEPTED", "RIDE_CONFIRMED");
+    expect(errorCode(() => checkTransition(bookAccepted, "START", user(CREATOR)))).toBe("OK");
+    expect(errorCode(() => checkTransition(bookAccepted, "START", user(ACCEPTER)))).toBe("ACTION_NOT_ALLOWED");
+    const bookProgress = subject("RIDE_BOOKING", "IN_PROGRESS", "RIDE_CONFIRMED");
+    expect(errorCode(() => checkTransition(bookProgress, "END_RIDE", user(CREATOR)))).toBe("OK");
+    expect(errorCode(() => checkTransition(bookProgress, "END_RIDE", user(ACCEPTER)))).toBe("ACTION_NOT_ALLOWED");
   });
 
   it("lets only the accepter start a service", () => {
@@ -187,7 +197,10 @@ describe("completion (CLAUDE.md 5.3)", () => {
   });
 
   it("needs the activity to be started first", () => {
-    expect(errorCode(() => checkTransition(subject("RIDE_REQUEST", "ACCEPTED", "RIDE_CONFIRMED"), "REQUEST_COMPLETION", user(CREATOR)))).toBe(
+    expect(errorCode(() => checkTransition(subject("RIDE_REQUEST", "ACCEPTED", "RIDE_CONFIRMED"), "END_RIDE", user(ACCEPTER)))).toBe(
+      "INVALID_TRANSITION",
+    );
+    expect(errorCode(() => checkTransition(subject("FOOD", "ACCEPTED", "ORDER_CONFIRMED"), "REQUEST_COMPLETION", user(CREATOR)))).toBe(
       "INVALID_TRANSITION",
     );
   });

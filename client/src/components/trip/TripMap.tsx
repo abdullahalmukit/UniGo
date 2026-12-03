@@ -1,6 +1,7 @@
-import { Clock, LocateFixed, LocateOff, Route as RouteIcon } from "lucide-react";
+import { Clock, LocateFixed, LocateOff, Navigation, Route as RouteIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { buildGoogleMapsDirectionsUrl } from "../../lib/google-maps";
 import { fetchRoute, metresBetween, type LatLng, type Route } from "../../lib/map-config";
 import { FullscreenButton } from "../FullscreenButton";
 import { buttonStyles } from "../ui";
@@ -10,15 +11,17 @@ import { STALE_AFTER_MS, useLiveLocation, type LivePosition } from "./use-live-l
 
 const TripMapCanvas = lazy(() => import("./TripMapCanvas").then((module) => ({ default: module.TripMapCanvas })));
 
-// Ride route map: the road from pickup to destination with its distance and
-// driving time. For the two participants of an accepted or started ride it
-// also offers live location: each one can share their position with the
-// other, and the time to the pickup (accepted) or to the destination
-// (started) follows the shared position.
+// Ride route map:
+// - Shows pickup & destination markers plus driving route.
+// - Live GPS tracking activates ONLY while status === IN_PROGRESS:
+//   - Only the Rider shares GPS coordinates; authorized Passenger sees Rider's live pin,
+//     ride progress, remaining distance, and non-traffic road ETA.
+//   - Also provides optional "Navigate with Google Maps" for the Rider while keeping
+//     UniGo's ride controls completely independent.
 
-// A new arrival time is asked for when the position moved this far, at most this often.
-const ETA_MOVE_METRES = 150;
-const ETA_EVERY_MS = 30_000;
+// A new arrival time is asked for when the position moved this far, or after this interval.
+const ETA_MOVE_METRES = 100;
+const ETA_EVERY_MS = 20_000;
 
 export type TripStatus = "OPEN" | "ACCEPTED" | "IN_PROGRESS" | "DISPUTED" | "COMPLETED" | "CANCELLED" | "EXPIRED" | "NOT_MARKED";
 
@@ -38,14 +41,16 @@ export function TripMap({
   activityId,
   status,
   participant = false,
+  isRider = false,
   peerName,
 }: {
   pickup: LatLng;
   destination: LatLng;
-  // With an activity and a participant viewer: live location
+  // Active-ride tracking (IN_PROGRESS only): Rider shares GPS; authorized Passenger watches.
   activityId?: string;
   status?: TripStatus;
   participant?: boolean;
+  isRider?: boolean;
   peerName?: string;
 }) {
   const { t, i18n } = useTranslation();
@@ -65,8 +70,10 @@ export function TripMap({
     };
   }, [pickup.lat, pickup.lng, destination.lat, destination.lng]);
 
-  const liveAllowed = Boolean(activityId && participant && (status === "ACCEPTED" || status === "IN_PROGRESS"));
-  const live = useLiveLocation(activityId ?? "", liveAllowed);
+  // Live location tracking starts strictly after ride start (IN_PROGRESS) and stops on end/cancel.
+  const activeRide = Boolean(activityId && participant && status === "IN_PROGRESS");
+  const canShareGps = activeRide && isRider;
+  const live = useLiveLocation(activityId ?? "", activeRide, canShareGps);
 
   // Re-render every 15 s so "last seen" stays right.
   const [now, setNow] = useState(() => Date.now());
@@ -80,14 +87,27 @@ export function TripMap({
   const markers = useMemo<TripMarker[]>(() => {
     const list: TripMarker[] = [];
     if (live.mine) list.push({ id: "me", kind: "me", lat: live.mine.lat, lng: live.mine.lng, label: t("trip.you") });
-    if (live.peer) list.push({ id: "peer", kind: "peer", lat: live.peer.lat, lng: live.peer.lng, label: peerName ?? t("trip.otherPerson"), stale: peerStale });
+    if (live.peer) list.push({ id: "peer", kind: "peer", lat: live.peer.lat, lng: live.peer.lng, label: peerName ?? t("trip.roleRider"), stale: peerStale });
     return list;
   }, [live.mine, live.peer, peerStale, peerName, t]);
 
-  // Arrival time from the moving person: my shared position, else the other's.
-  const moving: LivePosition | null = live.mine ?? (live.peer && !peerStale ? live.peer : null);
-  const target = status === "IN_PROGRESS" ? destination : pickup;
-  const eta = useLiveEta(liveAllowed ? moving : null, target);
+  // Remaining route ETA and progress are anchored on the Rider's live position toward destination.
+  const riderPosition: LivePosition | null = live.mine ?? (live.peer && !peerStale ? live.peer : null);
+  const eta = useLiveEta(activeRide ? riderPosition : null, destination);
+
+  const progressPercent = useMemo(() => {
+    if (!activeRide || !riderPosition) return null;
+    const totalMeters = route?.distanceMeters ?? metresBetween(pickup, destination);
+    if (totalMeters <= 0) return null;
+    const remainingMeters = eta?.distanceMeters ?? metresBetween(riderPosition, destination);
+    const ratio = (totalMeters - remainingMeters) / totalMeters;
+    return Math.max(0, Math.min(100, Math.round(ratio * 100)));
+  }, [activeRide, riderPosition, route?.distanceMeters, eta?.distanceMeters, pickup, destination]);
+
+  const googleMapsUrl = useMemo(
+    () => (canShareGps ? buildGoogleMapsDirectionsUrl({ origin: live.mine, destination }) : null),
+    [canShareGps, live.mine, destination],
+  );
 
   return (
     <section className={styles.card} aria-label={t("trip.title")}>
@@ -114,32 +134,75 @@ export function TripMap({
         )}
       </div>
 
-      {liveAllowed && (
+      {activeRide && (
         <div className={styles.live}>
-          {eta && (
-            <p className={styles.eta} aria-live="polite">
-              {status === "IN_PROGRESS"
-                ? t("trip.etaDestination", { time: formatDuration(eta.durationSeconds, t), km: formatKm(eta.distanceMeters, i18n.language) })
-                : t("trip.etaPickup", { time: formatDuration(eta.durationSeconds, t), km: formatKm(eta.distanceMeters, i18n.language) })}
-            </p>
+          {progressPercent !== null && (
+            <div className={styles.progressBox}>
+              <div className={styles.progressHeader}>
+                <span>{t("trip.progressLabel")}</span>
+                <span>{progressPercent}%</span>
+              </div>
+              <div
+                className={styles.progressTrack}
+                role="progressbar"
+                aria-label={t("trip.progressLabel")}
+                aria-valuenow={progressPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div className={styles.progressFill} style={{ width: `${progressPercent}%` }} />
+              </div>
+            </div>
           )}
-          {live.peer && (
+
+          {eta && (
+            <>
+              <p className={styles.eta} aria-live="polite">
+                {t("trip.etaDestination", { time: formatDuration(eta.durationSeconds, t), km: formatKm(eta.distanceMeters, i18n.language) })}
+              </p>
+              <p className={styles.muted}>{t("trip.etaDisclaimer")}</p>
+            </>
+          )}
+
+          {!isRider && live.peer && (
             <p className={styles.muted}>
               {peerStale
-                ? t("trip.peerLastSeen", { name: peerName ?? t("trip.otherPerson"), minutes: Math.round((now - live.peer.at) / 60_000) })
-                : t("trip.peerSharing", { name: peerName ?? t("trip.otherPerson") })}
+                ? t("trip.peerLastSeen", { name: peerName ?? t("trip.roleRider"), minutes: Math.round((now - live.peer.at) / 60_000) })
+                : t("trip.peerSharing", { name: peerName ?? t("trip.roleRider") })}
             </p>
           )}
-          {live.sharing ? (
-            <button type="button" className={buttonStyles.secondary} onClick={live.stop}>
-              <LocateOff aria-hidden size={18} /> {t("trip.stopSharing")}
-            </button>
-          ) : (
-            <button type="button" className={buttonStyles.primary} onClick={live.start}>
-              <LocateFixed aria-hidden size={18} /> {t("trip.shareLocation")}
-            </button>
+          {!isRider && !live.peer && <p className={styles.muted}>{t("trip.waitingRiderLocation")}</p>}
+
+          {canShareGps && (
+            <div className={styles.liveActions}>
+              {googleMapsUrl && (
+                <a href={googleMapsUrl} target="_blank" rel="noopener noreferrer" className={buttonStyles.primary}>
+                  <Navigation aria-hidden size={18} /> {t("trip.navigateGoogleMaps")}
+                </a>
+              )}
+              {live.sharing ? (
+                <button type="button" className={buttonStyles.secondary} onClick={live.stop}>
+                  <LocateOff aria-hidden size={18} /> {t("trip.stopSharing")}
+                </button>
+              ) : (
+                <button type="button" className={buttonStyles.secondary} onClick={live.start}>
+                  <LocateFixed aria-hidden size={18} /> {t("trip.shareLocation")}
+                </button>
+              )}
+              <p className={styles.muted}>{t("trip.privacy")}</p>
+            </div>
           )}
-          <p className={styles.muted}>{t("trip.privacy")}</p>
+
+          {live.signalWeak && (
+            <p className={styles.muted} role="status">
+              {t("trip.weakSignal")}
+            </p>
+          )}
+          {live.networkIssue && (
+            <p className={styles.muted} role="status">
+              {t("trip.networkReconnecting")}
+            </p>
+          )}
           {live.error && (
             <p className={styles.error} role="alert">
               {t(`trip.errors.${live.error}`, { defaultValue: t(`errors.${live.error}`, { defaultValue: t("trip.errors.UNAVAILABLE") }) })}

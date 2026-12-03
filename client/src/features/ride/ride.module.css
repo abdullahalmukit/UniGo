@@ -655,3 +655,110 @@ form.narrow .section::before {
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
 }
+
+/* ── Rider Mode switch card & Automatic Fare Box ── */
+.modeCard {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.modeInfo {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.modeHeading {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+}
+
+.modeHeading svg {
+  color: var(--color-accent);
+  flex: none;
+}
+
+.modePillOn,
+.modePillOff {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: var(--weight-bold);
+}
+
+.modePillOn {
+  background: var(--status-green-bg);
+  color: var(--status-green-fg);
+}
+
+.modePillOff {
+  background: var(--status-grey-bg);
+  color: var(--status-grey-fg);
+}
+
+.modeFeedTitle {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+}
+
+.fareBox {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1.5px solid rgba(0, 112, 168, 0.28);
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.fareTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fareLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
+.fareLabel svg {
+  color: var(--color-accent);
+  flex: none;
+}
+
+.fareValue {
+  font-size: 1.2rem;
+  font-weight: var(--weight-bold);
+  color: var(--color-accent);
+}
+
+.fareMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.fareMeta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

@@ -3,7 +3,8 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { blockedUserIds } from "../users/blocks.service.js";
 import { fillPersonStats } from "../users/stats.service.js";
-import { miniProfile, personSelect, subAreaSelect } from "../ride/ride.views.js";
+import { isUserInRiderMode } from "../riders/rider-status.js";
+import { miniProfile, personSelect, subAreaSelect, vehicleSelect } from "../ride/ride.views.js";
 import { toPublicVehicle } from "../vehicles/vehicles.js";
 import { dhakaWallTime } from "../../utils/time.js";
 import type { AllRequestsQuery } from "./all-requests.validation.js";
@@ -19,7 +20,7 @@ export type UnifiedRequestItem = {
   id: string;
   activityId?: string;
   feature: "ride" | "food" | "carpool" | "service";
-  kind: "RIDE_REQUEST" | "FOOD" | "CARPOOL_POST" | "SERVICE";
+  kind: "RIDE_REQUEST" | "RIDE_OFFER" | "FOOD" | "CARPOOL_POST" | "SERVICE";
   status: "OPEN";
   title: string;
   creator: Awaited<ReturnType<typeof miniProfile>>;
@@ -49,22 +50,79 @@ export type UnifiedRequestItem = {
 };
 
 export async function listAllOpenRequests(viewerId: string | null, query: AllRequestsQuery, now = new Date()) {
-  const blocked = viewerId ? await blockedUserIds(prisma, viewerId) : [];
+  const [blocked, riderMode] = await Promise.all([
+    viewerId ? blockedUserIds(prisma, viewerId) : Promise.resolve([]),
+    viewerId ? isUserInRiderMode(prisma, viewerId) : Promise.resolve(false),
+  ]);
+  const excluded = [...new Set([...blocked, ...(viewerId ? [viewerId] : [])])];
   const graceCutoff = new Date(now.getTime() - rules.activity.expiryGracePeriod);
   const day = query.date ? { gte: dhakaWallTime(query.date, 0, 0), lt: new Date(dhakaWallTime(query.date, 0, 0).getTime() + DAY) } : {};
 
   const candidates: UnifiedRequestItem[] = [];
 
-  // 1. Ride requests
+  // 1. Rides (enforces role-based request visibility: Rider Mode ON sees Passenger requests; OFF sees Rider offers)
   if (query.feature === "all" || query.feature === "ride") {
-    const rides = await prisma.activity.findMany({
-      where: {
-        type: "RIDE_REQUEST",
-        status: "OPEN",
-        deletedAt: null,
-        startTime: { gte: graceCutoff, ...day },
-        ...(blocked.length > 0 && { creatorId: { notIn: blocked } }),
-        rideRequest: {
+    if (riderMode) {
+      const rides = await prisma.activity.findMany({
+        where: {
+          type: "RIDE_REQUEST",
+          status: "OPEN",
+          deletedAt: null,
+          startTime: { gte: graceCutoff, ...day },
+          ...(excluded.length > 0 && { creatorId: { notIn: excluded } }),
+          rideRequest: {
+            ...(query.subAreaId && { subAreaId: query.subAreaId }),
+            ...(query.search && {
+              OR: [
+                { pickupAddress: { contains: query.search } },
+                { destinationAddress: { contains: query.search } },
+                { notes: { contains: query.search } },
+              ],
+            }),
+          },
+        },
+        include: {
+          creator: { select: personSelect },
+          rideRequest: {
+            include: { subArea: { select: subAreaSelect } },
+          },
+        },
+        orderBy: { startTime: "asc" },
+        take: 50,
+      });
+
+      for (const r of rides) {
+        const req = r.rideRequest!;
+        candidates.push({
+          id: r.id,
+          activityId: r.id,
+          feature: "ride",
+          kind: "RIDE_REQUEST",
+          status: "OPEN",
+          title: `${req.pickupAddress.split(",")[0].trim()} → ${req.destinationAddress.split(",")[0].trim()}`,
+          creator: await miniProfile(r.creator),
+          pickup: place(req.pickupAddress, req.pickupLat, req.pickupLng),
+          destination: place(req.destinationAddress, req.destinationLat, req.destinationLng),
+          time: r.startTime,
+          amount: Number(req.offeredAmount),
+          amountLabel: "Calculated Fare",
+          subArea: req.subArea,
+          mine: viewerId === r.creatorId,
+          details: {
+            notes: req.notes,
+            passengerCount: req.passengerCount,
+          },
+          link: `/ride/requests/${r.id}`,
+          createdAt: r.createdAt,
+        });
+      }
+    } else {
+      const offers = await prisma.rideOffer.findMany({
+        where: {
+          status: "OPEN",
+          departureTime: { gte: graceCutoff, ...day },
+          rider: { riderActive: true, accountStatus: "ACTIVE" },
+          ...(excluded.length > 0 && { riderId: { notIn: excluded } }),
           ...(query.subAreaId && { subAreaId: query.subAreaId }),
           ...(query.search && {
             OR: [
@@ -74,41 +132,40 @@ export async function listAllOpenRequests(viewerId: string | null, query: AllReq
             ],
           }),
         },
-      },
-      include: {
-        creator: { select: personSelect },
-        rideRequest: {
-          include: { subArea: { select: subAreaSelect } },
+        include: {
+          rider: { select: personSelect },
+          vehicle: { select: vehicleSelect },
+          subArea: { select: subAreaSelect },
         },
-      },
-      orderBy: { startTime: "asc" },
-      take: 50,
-    });
-
-    for (const r of rides) {
-      const req = r.rideRequest!;
-      candidates.push({
-        id: r.id,
-        activityId: r.id,
-        feature: "ride",
-        kind: "RIDE_REQUEST",
-        status: "OPEN",
-        title: `${req.pickupAddress.split(",")[0].trim()} → ${req.destinationAddress.split(",")[0].trim()}`,
-        creator: await miniProfile(r.creator),
-        pickup: place(req.pickupAddress, req.pickupLat, req.pickupLng),
-        destination: place(req.destinationAddress, req.destinationLat, req.destinationLng),
-        time: r.startTime,
-        amount: Number(req.offeredAmount),
-        amountLabel: "Offered Fare",
-        subArea: req.subArea,
-        mine: viewerId === r.creatorId,
-        details: {
-          notes: req.notes,
-          passengerCount: req.passengerCount,
-        },
-        link: `/ride/requests/${r.id}`,
-        createdAt: r.createdAt,
+        orderBy: { departureTime: "asc" },
+        take: 50,
       });
+
+      for (const o of offers) {
+        candidates.push({
+          id: o.id,
+          feature: "ride",
+          kind: "RIDE_OFFER",
+          status: "OPEN",
+          title: `${o.pickupAddress.split(",")[0].trim()} → ${o.destinationAddress.split(",")[0].trim()}`,
+          creator: await miniProfile(o.rider),
+          pickup: place(o.pickupAddress, o.pickupLat, o.pickupLng),
+          destination: place(o.destinationAddress, o.destinationLat, o.destinationLng),
+          time: o.departureTime,
+          amount: Number(o.farePerSeat),
+          amountLabel: "Fare per seat",
+          subArea: o.subArea,
+          mine: viewerId === o.riderId,
+          details: {
+            notes: o.notes,
+            availableSeats: o.seatsAvailable,
+            totalSeats: o.totalSeats,
+            vehicle: toPublicVehicle(o.vehicle),
+          },
+          link: `/ride/offers/${o.id}`,
+          createdAt: o.createdAt,
+        });
+      }
     }
   }
 

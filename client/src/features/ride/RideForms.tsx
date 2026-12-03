@@ -1,14 +1,17 @@
+import { Coins, Route as RouteIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { DateTimeInput } from "../../components/DateTimeInput";
 import formStyles from "../../components/form.module.css";
 import { FormAlert, SubmitButton, TextField } from "../../components/form";
+import { RouteMapPicker } from "../../components/RouteMapPicker";
 import { useToast } from "../../components/toast";
 import { buttonStyles } from "../../components/ui";
 import { fromDhakaInput, toDhakaInput } from "../../lib/dates";
 import { formErrors, type FormErrors } from "../../lib/errors";
 import { SkeletonList, SubPageHeader } from "../account/SubPage";
+import { setRiderActive } from "../rider/rider-api";
 import {
   createOffer,
   createRequest,
@@ -23,7 +26,7 @@ import {
   type RideRequest,
 } from "./ride-api";
 import { useRideConfig, useRiderStatus } from "./ride-hooks";
-import { PlaceField, SubAreaField } from "./Pickers";
+import { SubAreaField } from "./Pickers";
 import { taka } from "./RideCard";
 import styles from "./ride.module.css";
 
@@ -52,37 +55,91 @@ function useTemplate<T>(load: (id: string) => Promise<T>) {
 const loadRequestTemplate = (id: string) => getRequest(id).then((r) => r.request);
 const loadOfferTemplate = (id: string) => getOffer(id).then((r) => r.offer);
 
-// Suggested fare (proposal 8.2): shown when both places are set; a
-// recommendation only. Nothing is shown when the route server does not answer.
-function useSuggestedFare(pickup: Place | null, destination: Place | null) {
-  const [estimate, setEstimate] = useState<FareEstimate | null>(null);
+const samePoint = (a: Place, b: Place) => Math.abs(a.lat - b.lat) <= 1e-5 && Math.abs(a.lng - b.lng) <= 1e-5;
+
+type FareState =
+  | { status: "idle"; estimate: null }
+  | { status: "loading"; estimate: null }
+  | { status: "ready"; estimate: FareEstimate }
+  | { status: "error"; estimate: null; reason: "same" | "route" };
+
+// Automatic fare calculation from the actual driving route distance.
+// Recalculates whenever pickup or destination changes; blocks submission on failure.
+function useAutomaticFare(pickup: Place | null, destination: Place | null): FareState {
+  const [state, setState] = useState<FareState>({ status: "idle", estimate: null });
+
   useEffect(() => {
-    setEstimate(null);
-    if (!pickup || !destination) return;
+    if (!pickup || !destination) {
+      setState({ status: "idle", estimate: null });
+      return;
+    }
+    if (samePoint(pickup, destination)) {
+      setState({ status: "error", estimate: null, reason: "same" });
+      return;
+    }
     let cancelled = false;
-    estimateFare(pickup, destination)
-      .then((value) => !cancelled && setEstimate(value))
-      .catch(() => undefined);
+    setState({ status: "loading", estimate: null });
+    estimateFare(pickup, destination).then(
+      (value) => {
+        if (cancelled) return;
+        if (value.suggested === null || value.distanceKm === null) {
+          setState({ status: "error", estimate: null, reason: "route" });
+        } else {
+          setState({ status: "ready", estimate: value });
+        }
+      },
+      () => {
+        if (!cancelled) setState({ status: "error", estimate: null, reason: "route" });
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [pickup, destination]);
-  return estimate;
+  }, [pickup?.lat, pickup?.lng, destination?.lat, destination?.lng]);
+
+  return state;
 }
 
-function SuggestedFare({ estimate, onUse, perSeat }: { estimate: FareEstimate | null; onUse: (value: number) => void; perSeat: boolean }) {
+function CalculatedFareBox({ fare, perSeat }: { fare: FareState; perSeat: boolean }) {
   const { t, i18n } = useTranslation();
-  if (!estimate?.suggested) return null;
+  if (fare.status === "idle") return null;
+  if (fare.status === "loading") {
+    return (
+      <div className={styles.fareBox} role="status" aria-live="polite">
+        <Coins aria-hidden size={18} />
+        <span>{t("ride.form.calculatingFare")}</span>
+      </div>
+    );
+  }
+  if (fare.status === "error") {
+    return (
+      <FormAlert>
+        {t(fare.reason === "same" ? "ride.form.sameLocation" : "ride.form.routeCalcFailed")}
+      </FormAlert>
+    );
+  }
   return (
-    <p className={styles.muted}>
-      {t(perSeat ? "ride.form.suggestedPerSeat" : "ride.form.suggested", {
-        amount: taka(estimate.suggested, i18n.language),
-        km: taka(estimate.distanceKm ?? 0, i18n.language),
-      })}{" "}
-      <button type="button" className={buttonStyles.secondary} onClick={() => onUse(estimate.suggested!)}>
-        {t("ride.form.useSuggested")}
-      </button>
-    </p>
+    <div className={styles.fareBox} aria-live="polite">
+      <div className={styles.fareTop}>
+        <span className={styles.fareLabel}>
+          <Coins aria-hidden size={18} />
+          {t(perSeat ? "ride.form.autoFarePerSeatLabel" : "ride.form.autoFareLabel")}
+        </span>
+        <strong className={styles.fareValue}>
+          ৳{taka(fare.estimate.suggested!, i18n.language)} BDT
+          {perSeat ? ` / ${t("ride.form.seatUnit")}` : ""}
+        </strong>
+      </div>
+      <div className={styles.fareMeta}>
+        <span>
+          <RouteIcon aria-hidden size={14} /> {t("ride.distance", { km: taka(fare.estimate.distanceKm ?? 0, i18n.language) })}
+        </span>
+        {fare.estimate.ratePerKm !== null && (
+          <span>{t("ride.form.ratePerKmNote", { rate: taka(fare.estimate.ratePerKm, i18n.language) })}</span>
+        )}
+        <span>{t("ride.form.autoFareNote")}</span>
+      </div>
+    </div>
   );
 }
 
@@ -116,16 +173,42 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
   const toast = useToast();
   const navigate = useNavigate();
   const config = useRideConfig();
+  const rider = useRiderStatus();
   const [pickup, setPickup] = useState<Place | null>(source?.pickup ?? null);
   const [destination, setDestination] = useState<Place | null>(source?.destination ?? null);
   const [time, setTime] = useState(existing ? toDhakaInput(existing.startTime) : inOneHour());
-  const [amount, setAmount] = useState(source ? String(source.offeredAmount) : "");
   const [passengers, setPassengers] = useState(source ? String(source.passengerCount) : "1");
   const [notes, setNotes] = useState(source?.notes ?? "");
   const [subArea, setSubArea] = useState(existing ? existing.subArea : activeSubArea(template?.subArea ?? null));
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
-  const estimate = useSuggestedFare(pickup, destination);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const fare = useAutomaticFare(pickup, destination);
+
+  if (!existing && rider === null) return <SkeletonList rows={4} />;
+
+  if (!existing && rider?.canOffer) {
+    const turnOffRiderMode = async () => {
+      setSwitchingMode(true);
+      try {
+        await setRiderActive(false);
+        toast.show(t("ride.mode.switchedToPassenger"));
+      } catch (failure) {
+        toast.show(formErrors(failure, t).form ?? t("errors.generic"), "error");
+      } finally {
+        setSwitchingMode(false);
+      }
+    };
+    return (
+      <div className={styles.narrow}>
+        <SubPageHeader title={t("ride.needRide")} back="/ride" />
+        <FormAlert tone="info">{t("ride.form.riderModeOnForRequest")}</FormAlert>
+        <button type="button" className={buttonStyles.primary} disabled={switchingMode} onClick={() => void turnOffRiderMode()}>
+          {t("ride.mode.switchToPassenger")}
+        </button>
+      </div>
+    );
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -133,14 +216,15 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
     if (!pickup) fields.pickup = t("errors.required");
     if (!destination) fields.destination = t("errors.required");
     if (!subArea) fields.subAreaId = t("errors.required");
-    if (!amount.trim()) fields.offeredAmount = t("errors.required");
     if (Object.keys(fields).length > 0) return setErrors({ fields });
+    if (fare.status !== "ready") {
+      return setErrors({ fields: {}, form: t("ride.form.routeCalcFailed") });
+    }
 
     const body = {
       pickup: pickup!,
       destination: destination!,
       startTime: fromDhakaInput(time),
-      offeredAmount: Number(amount),
       passengerCount: Number(passengers),
       notes: notes.trim() || null,
       subAreaId: subArea!.id,
@@ -158,41 +242,40 @@ function RequestForm({ existing, template }: { existing: RideRequest | null; tem
     }
   };
 
+  const routeBlocked = Boolean(pickup && destination && fare.status !== "ready");
+
   return (
     <form className={styles.narrow} onSubmit={(event) => void submit(event)} noValidate>
       <SubPageHeader title={existing ? t("ride.form.editRequest") : t("ride.needRide")} back={existing ? `/ride/requests/${existing.id}` : "/ride"} />
       {errors.form && <FormAlert>{errors.form}</FormAlert>}
-      <PlaceField label={t("ride.pickup")} value={pickup} onChange={setPickup} error={errors.fields.pickup} />
-      <PlaceField label={t("ride.destination")} value={destination} onChange={setDestination} error={errors.fields.destination} />
+      <RouteMapPicker
+        pickup={pickup}
+        destination={destination}
+        onChange={(next) => {
+          setPickup(next.pickup);
+          setDestination(next.destination);
+        }}
+        pickupError={errors.fields.pickup}
+        destinationError={errors.fields.destination}
+      />
+      <CalculatedFareBox fare={fare} perSeat={false} />
       {template && <FormAlert tone="info">{t("ride.form.copied")}</FormAlert>}
       <DateTimeInput label={t("ride.form.pickupTime")} value={time} onChange={setTime} hint={t("ride.form.timeHint")} error={errors.fields.startTime} />
-      <div className={styles.grid2}>
-        <TextField
-          label={t("ride.form.offeredAmount")}
-          type="number"
-          inputMode="decimal"
-          min={config?.amount.min}
-          max={config?.amount.max}
-          value={amount}
-          onChange={setAmount}
-          hint={config ? t("ride.form.amountHint", { min: config.amount.min, max: config.amount.max }) : undefined}
-          error={errors.fields.offeredAmount}
-        />
-        <TextField
-          label={t("ride.form.passengers")}
-          type="number"
-          min={config?.passengers.min ?? 1}
-          max={config?.passengers.max ?? 4}
-          value={passengers}
-          onChange={setPassengers}
-          error={errors.fields.passengerCount}
-        />
-      </div>
-      <SuggestedFare estimate={estimate} perSeat={false} onUse={(value) => setAmount(String(value))} />
+      <TextField
+        label={t("ride.form.passengers")}
+        type="number"
+        min={config?.passengers.min ?? 1}
+        max={config?.passengers.max ?? 4}
+        value={passengers}
+        onChange={setPassengers}
+        error={errors.fields.passengerCount}
+      />
       <SubAreaField label={t("ride.subArea.label")} value={subArea} onChange={setSubArea} error={errors.fields.subAreaId} />
       <NotesField value={notes} onChange={setNotes} max={config?.notesMaxLength ?? 500} />
       <div className={styles.sticky}>
-        <SubmitButton busy={busy}>{existing ? t("ride.form.save") : t("ride.form.postRequest")}</SubmitButton>
+        <SubmitButton busy={busy} disabled={routeBlocked}>
+          {existing ? t("ride.form.save") : t("ride.form.postRequest")}
+        </SubmitButton>
       </div>
     </form>
   );
@@ -224,14 +307,14 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
   const [pickup, setPickup] = useState<Place | null>(source?.pickup ?? null);
   const [destination, setDestination] = useState<Place | null>(source?.destination ?? null);
   const [time, setTime] = useState(existing ? toDhakaInput(existing.departureTime) : inOneHour());
-  const [fare, setFare] = useState(source ? String(source.farePerSeat) : "");
   const [vehicleId, setVehicleId] = useState(source?.vehicle.id ?? "");
   const [seats, setSeats] = useState(source ? String(source.totalSeats) : "1");
   const [notes, setNotes] = useState(source?.notes ?? "");
   const [subArea, setSubArea] = useState(existing ? existing.subArea : activeSubArea(template?.subArea ?? null));
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
-  const estimate = useSuggestedFare(locked ? null : pickup, destination);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const fare = useAutomaticFare(locked ? null : pickup, locked ? null : destination);
 
   useEffect(() => {
     // A copied vehicle that is no longer approved is replaced by the first one
@@ -240,10 +323,27 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
 
   if (!rider) return <SkeletonList rows={4} />;
   if (!existing && !rider.canOffer) {
+    const canTurnOn = rider.isVerifiedRider && rider.activeBlocker === null;
+    const turnOnRiderMode = async () => {
+      setSwitchingMode(true);
+      try {
+        await setRiderActive(true);
+        toast.show(t("rider.nowActive"));
+      } catch (failure) {
+        toast.show(formErrors(failure, t).form ?? t("errors.generic"), "error");
+      } finally {
+        setSwitchingMode(false);
+      }
+    };
     return (
       <div className={styles.narrow}>
         <SubPageHeader title={t("ride.offerRide")} back="/ride" />
         <FormAlert>{t("ride.form.notActiveRider")}</FormAlert>
+        {canTurnOn && (
+          <button type="button" className={buttonStyles.primary} disabled={switchingMode} onClick={() => void turnOnRiderMode()}>
+            {t("ride.mode.switchToRider")}
+          </button>
+        )}
       </div>
     );
   }
@@ -252,12 +352,16 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const fields: Record<string, string> = {};
-    if (!pickup) fields.pickup = t("errors.required");
-    if (!destination) fields.destination = t("errors.required");
-    if (!fare.trim()) fields.farePerSeat = t("errors.required");
-    if (!vehicleId) fields.vehicleId = t("errors.required");
-    if (Object.keys(fields).length > 0) return setErrors({ fields });
+    if (!locked) {
+      const fields: Record<string, string> = {};
+      if (!pickup) fields.pickup = t("errors.required");
+      if (!destination) fields.destination = t("errors.required");
+      if (!vehicleId) fields.vehicleId = t("errors.required");
+      if (Object.keys(fields).length > 0) return setErrors({ fields });
+      if (fare.status !== "ready") {
+        return setErrors({ fields: {}, form: t("ride.form.routeCalcFailed") });
+      }
+    }
 
     const body = locked
       ? { seats: Number(seats) }
@@ -265,7 +369,6 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
           pickup: pickup!,
           destination: destination!,
           departureTime: fromDhakaInput(time),
-          farePerSeat: Number(fare),
           vehicleId,
           seats: Number(seats),
           notes: notes.trim() || null,
@@ -284,6 +387,8 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
     }
   };
 
+  const routeBlocked = !locked && Boolean(pickup && destination && fare.status !== "ready");
+
   return (
     <form className={styles.narrow} onSubmit={(event) => void submit(event)} noValidate>
       <SubPageHeader title={existing ? t("ride.form.editOffer") : t("ride.offerRide")} back={existing ? `/ride/offers/${existing.id}` : "/ride"} />
@@ -292,8 +397,17 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
       {template && <FormAlert tone="info">{t("ride.form.copied")}</FormAlert>}
       {!locked && (
         <>
-          <PlaceField label={t("ride.pickup")} value={pickup} onChange={setPickup} error={errors.fields.pickup} />
-          <PlaceField label={t("ride.destination")} value={destination} onChange={setDestination} error={errors.fields.destination} />
+          <RouteMapPicker
+            pickup={pickup}
+            destination={destination}
+            onChange={(next) => {
+              setPickup(next.pickup);
+              setDestination(next.destination);
+            }}
+            pickupError={errors.fields.pickup}
+            destinationError={errors.fields.destination}
+          />
+          <CalculatedFareBox fare={fare} perSeat />
           <DateTimeInput label={t("ride.form.departure")} value={time} onChange={setTime} hint={t("ride.form.timeHint")} error={errors.fields.departureTime} />
           <label className={formStyles.field}>
             <span className={formStyles.label}>{t("ride.form.vehicle")}</span>
@@ -306,18 +420,6 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
             </select>
             {errors.fields.vehicleId && <p className={formStyles.error}>{errors.fields.vehicleId}</p>}
           </label>
-          <TextField
-            label={t("ride.form.farePerSeat")}
-            type="number"
-            inputMode="decimal"
-            min={config?.amount.min}
-            max={config?.amount.max}
-            value={fare}
-            onChange={setFare}
-            hint={config ? t("ride.form.amountHint", { min: config.amount.min, max: config.amount.max }) : undefined}
-            error={errors.fields.farePerSeat}
-          />
-          <SuggestedFare estimate={estimate} perSeat onUse={(value) => setFare(String(value))} />
         </>
       )}
       <TextField
@@ -337,7 +439,9 @@ function OfferForm({ existing, template }: { existing: RideOffer | null; templat
         </>
       )}
       <div className={styles.sticky}>
-        <SubmitButton busy={busy}>{existing ? t("ride.form.save") : t("ride.form.postOffer")}</SubmitButton>
+        <SubmitButton busy={busy} disabled={routeBlocked}>
+          {existing ? t("ride.form.save") : t("ride.form.postOffer")}
+        </SubmitButton>
       </div>
     </form>
   );
