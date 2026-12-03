@@ -94,6 +94,7 @@ export async function getUserForAdmin(userId: string) {
       profile: {
         select: { fullName: true, photoKey: true, studentIdNumber: true, department: true, batch: true, location: true },
       },
+      wallet: { select: { balance: true, totalRecharged: true, totalFeesPaid: true } },
       studentVerifications: {
         orderBy: { createdAt: "desc" },
         select: {
@@ -125,12 +126,19 @@ export async function getUserForAdmin(userId: string) {
   });
   if (!user) throw new AppError(404, "USER_NOT_FOUND", "User not found");
 
-  const { studentVerifications, moderationActions, profile, ...rest } = user;
+  const { studentVerifications, moderationActions, profile, wallet, ...rest } = user;
   const { photoKey, ...profileFields } = profile ?? { photoKey: null };
   return {
     ...rest,
     accountStatus: effectiveAccountStatus(user),
     profile: profile ? profileFields : null,
+    wallet: wallet
+      ? {
+          balance: Number(wallet.balance),
+          totalRecharged: Number(wallet.totalRecharged),
+          totalFeesPaid: Number(wallet.totalFeesPaid),
+        }
+      : { balance: 0, totalRecharged: 0, totalFeesPaid: 0 },
     // A7: the profile photo through a signed link, never its storage key
     photo: await photoLink(photoKey),
     verifications: studentVerifications.map(({ reviewedBy, ...row }) => ({

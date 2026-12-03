@@ -84,6 +84,7 @@ export type UserDetail = {
   lastLoginAt: string | null;
   university: University;
   profile: { fullName: string; studentIdNumber: string | null; department: string | null; batch: string | null } | null;
+  wallet?: { balance: number; totalRecharged: number; totalFeesPaid: number };
   photo: { url: string; expiresAt: string } | null;
   verifications: {
     id: string;

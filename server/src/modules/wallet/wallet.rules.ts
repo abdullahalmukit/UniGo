@@ -41,6 +41,43 @@ export function roundTaka(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export function computeRevenueSummary(input: {
+  feeRevenue: number;
+  penaltyGross: number;
+  compensationPaid: number;
+  withdrawnTotal: number;
+}) {
+  const totalFeeRevenue = roundTaka(Math.max(0, input.feeRevenue));
+  const netPenaltyRevenue = Math.max(0, roundTaka(input.penaltyGross - input.compensationPaid));
+  const totalUniGoIncome = roundTaka(totalFeeRevenue + netPenaltyRevenue);
+  const totalWithdrawn = roundTaka(Math.max(0, input.withdrawnTotal));
+  const availableToWithdraw = Math.max(0, roundTaka(totalUniGoIncome - totalWithdrawn));
+  return {
+    totalFeeRevenue,
+    netPenaltyRevenue,
+    totalUniGoIncome,
+    totalWithdrawn,
+    availableToWithdraw,
+  };
+}
+
+export function getDhakaMonthBounds(month: string): { start: Date; end: Date } {
+  const [yearStr, monthStr] = month.split("-");
+  const year = Number(yearStr);
+  const mon = Number(monthStr);
+  const nextYear = mon === 12 ? year + 1 : year;
+  const nextMon = mon === 12 ? 1 : mon + 1;
+  const startIso = `${yearStr}-${monthStr}-01T00:00:00.000+06:00`;
+  const endIso = `${nextYear}-${String(nextMon).padStart(2, "0")}-01T00:00:00.000+06:00`;
+  return { start: new Date(startIso), end: new Date(endIso) };
+}
+
+export function getDhakaDayBounds(date: string): { start: Date; end: Date } {
+  const start = new Date(`${date}T00:00:00.000+06:00`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return { start, end };
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }

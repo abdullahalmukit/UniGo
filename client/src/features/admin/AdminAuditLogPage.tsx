@@ -7,7 +7,16 @@ import { adminApi } from "./admin-api";
 import { formatDateTime, Loaded, Pager, SelectField, useLoad } from "./admin-ui";
 import styles from "./admin.module.css";
 
-const TARGET_TYPES = ["user", "student_verification", "university", "sub_area"];
+const TARGET_TYPES = [
+  "user",
+  "student_verification",
+  "university",
+  "sub_area",
+  "wallet_topup_request",
+  "wallet_setting",
+  "wallet",
+  "platform_revenue_settlement",
+];
 
 // A calendar day in Asia/Dhaka (UTC+6) as the start or end instant.
 const dhakaDay = (day: string, end: boolean) => (day ? `${day}T${end ? "23:59:59.999" : "00:00:00.000"}+06:00` : undefined);

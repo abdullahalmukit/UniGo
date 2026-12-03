@@ -22,9 +22,20 @@ export type WalletSettings = {
   demoEnabled: boolean;
 };
 
+export type WalletTxType =
+  | "TOPUP"
+  | "DEMO_ADD"
+  | "DEMO_SUBTRACT"
+  | "PLATFORM_FEE"
+  | "PENALTY"
+  | "COMPENSATION"
+  | "ADMIN_ADJUST";
+
 export type WalletTransaction = {
   id: string;
-  type: "TOPUP" | "DEMO_ADD" | "DEMO_SUBTRACT" | "PLATFORM_FEE" | "PENALTY" | "COMPENSATION" | "ADMIN_ADJUST";
+  userId?: string;
+  userName?: string;
+  type: WalletTxType;
   amount: number;
   balanceBefore: number;
   balanceAfter: number;
@@ -32,6 +43,28 @@ export type WalletTransaction = {
   sector: WalletSector | null;
   note: string | null;
   createdAt: string;
+};
+
+export type WalletTxFilterParams = {
+  page?: number;
+  pageSize?: number;
+  date?: string;
+  month?: string;
+  type?: WalletTxType | "";
+  sector?: WalletSector | "";
+};
+
+export type WalletTransactionsPage = {
+  items: WalletTransaction[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasMore: boolean;
+  summary: {
+    totalCredits: number;
+    totalDebits: number;
+  };
 };
 
 export type WalletTopupItem = {
@@ -159,7 +192,34 @@ export async function getWalletPreview(params: {
   return api<WalletPreview>(`/wallet/preview?${q.toString()}`);
 }
 
+function buildTxQuery(params: WalletTxFilterParams) {
+  const q = new URLSearchParams();
+  if (params.page) q.set("page", String(params.page));
+  if (params.pageSize) q.set("pageSize", String(params.pageSize));
+  if (params.date) q.set("date", params.date);
+  if (params.month) q.set("month", params.month);
+  if (params.type) q.set("type", params.type);
+  if (params.sector) q.set("sector", params.sector);
+  return q.toString();
+}
+
+export const listMyWalletTransactions = (params: WalletTxFilterParams = {}) =>
+  api<WalletTransactionsPage>(`/wallet/transactions?${buildTxQuery(params)}`);
+
 // ---- Admin Wallet API -------------------------------------------------------
+
+export type SettlementMethod = "BANK" | "BKASH" | "NAGAD";
+
+export type AdminSettlementRow = {
+  id: string;
+  amount: number;
+  method: SettlementMethod;
+  destination: string;
+  reference: string | null;
+  note: string | null;
+  settledByName: string;
+  createdAt: string;
+};
 
 export type AdminWalletOverview = {
   settings: WalletSettings;
@@ -167,12 +227,19 @@ export type AdminWalletOverview = {
     walletsCount: number;
     totalUserBalances: number;
     totalRecharged: number;
+    realTopupsTotal: number;
+    demoCreditsNet: number;
     pendingTopups: number;
     totalFeeRevenue: number;
     netPenaltyRevenue: number;
     totalUniGoIncome: number;
+    todayIncome: number;
+    monthIncome: number;
+    totalWithdrawn: number;
+    availableToWithdraw: number;
   };
   sectorTotals: Record<WalletSector, { revenue: number; count: number }>;
+  recentSettlements: AdminSettlementRow[];
   recentTransactions: {
     id: string;
     userId: string;
@@ -217,3 +284,17 @@ export const adminRejectWalletTopup = (id: string, reason: string) =>
 
 export const adminUpdateWalletSettings = (body: WalletSettings) =>
   api<{ settings: WalletSettings }>("/admin/wallet/settings", { method: "PUT", body });
+
+export const adminCreateWalletSettlement = (body: {
+  amount: number;
+  method: SettlementMethod;
+  destination: string;
+  reference?: string;
+  note?: string;
+}) => api<{ settlement: AdminSettlementRow }>("/admin/wallet/settlements", { method: "POST", body });
+
+export const adminAdjustUserWallet = (userId: string, body: { amount: number; note: string }) =>
+  api<{ wallet: { balance: number } }>(`/admin/wallet/users/${userId}/adjust`, { method: "POST", body });
+
+export const adminListWalletTransactions = (params: WalletTxFilterParams = {}) =>
+  api<WalletTransactionsPage>(`/admin/wallet/transactions?${buildTxQuery(params)}`);
